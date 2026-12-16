@@ -16,7 +16,7 @@ The chime-striking videos with sound are provided in the supplementary materials
 | :--: |
 | <img src="figs/Co-create/Semantic3x.gif" width="680" height="300"/> |
 
-| Concerto co-creation |
+| Duet accompaniment |
 | :--: |
 | <img src="figs/Co-create/concerto2_5x.gif" width="680" height="383"/> |
 
@@ -43,8 +43,8 @@ python co_policy_main.py
 
 Useful files:
 
-- `music_creation.py`: semantic anchors, constrained planner, GMP action policy, and robot performer.
-- `semantic_anchors.json`: default anchor bank used by the prompt composer.
+- `music_creation.py`: Top-3 cosine-similarity semantic anchor retrieval (`SemanticAnchorDB`), constrained planner, GMP action policy, and robot performer.
+- `semantic_anchors.json`: lightweight 4-mood default anchor preset for standalone offline demonstration (pass `anchor_db_path="semantic_anchors_200.jsonl"` to run Top-3 retrieval over a full 200-entry JSON-L anchor bank; see `semantic_anchors_schema_example.jsonl` for the JSON-L schema).
 - `co_policy_main.py`: interactive speech loop.
 - `example_usage.py`: offline component demos.
 - `README_Music.md`: detailed real-robot usage notes.

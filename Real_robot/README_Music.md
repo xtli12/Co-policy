@@ -4,9 +4,9 @@ This directory contains the real-robot implementation skeleton for the paper's C
 
 ## System Components
 
-1. **Semantic anchors** (`semantic_anchors.json`): style, tempo, and robot-playability guardrails used before VLM inference.
-2. **VLM planner** (`music_creation.py`): prompts Qwen-VL to produce a structured co-creation plan instead of unconstrained prose.
-3. **Constrained music planner**: maps generated notes to playable chime notes and keeps the response physically executable.
+1. **Semantic anchors** (`semantic_anchors.json` / `semantic_anchors_schema_example.jsonl`): style, tempo, and robot-playability guardrails used before VLM inference. In full paper experiments, `SemanticAnchorDB` loads a 200-entry JSON-L anchor bank (e.g., `semantic_anchors_200.jsonl`) and retrieves the Top-3 anchors via cosine similarity (`retrieve_top_k(..., top_k=3)`) over bilingual (English/Chinese) text, tempo, and seed pitch-contour features. Corpus `reference_notes` in JSON-L entries are used exclusively for multimodal retrieval indexing and are **never** injected into the VLM prompt. Because third-party score/audio corpora (Mutopia, GTZAN, GEMS) are not redistributed in this lightweight repository, `semantic_anchors.json` provides a 4-mood standalone demo preset alongside the JSON-L schema example (`semantic_anchors_schema_example.jsonl`).
+2. **VLM planner** (`music_creation.py`): queries frozen `qwen-vl-plus` (no weight fine-tuning) to produce a structured JSON co-creation plan instead of unconstrained prose. Pass `use_anchors=True, top_m=3` for the anchored **A-Qwen** planner, or `use_anchors=False` / `top_m=0` for the unanchored **Qwen-VL** baseline (which directly bypasses anchor retrieval and omits all `Style anchor` and `Robot playability constraints` lines while keeping the identical JSON schema and C4-B4 pitch projection, matching Table 1).
+3. **Constrained music planner**: projects generated MIDI notes onto playable C4-B4 chime bells and keeps the response physically executable. If the VLM returns an empty note list, the planner returns `[]` cleanly rather than falling back to copying the human seed.
 4. **GMP execution policy**: `GaussianMixtureVisuomotorPolicy` predicts executable six-DoF actions in one forward pass. A trained GMP head may output mixture weights, means, and scales over latent action modes; older 6D GSA checkpoints are supported as a deterministic compatibility fallback.
 5. **Robot performer**: sends the selected action to the Realman arm controller. If the robot SDK is unavailable, the code can run in dry-run mode for offline testing.
 
@@ -46,9 +46,9 @@ python test_vlm_music.py
 
 1. The user provides speech and optionally live musical seed notes.
 2. `MusicNoteExtractor` converts audio into high-level note events after onset/pitch filtering. It is not a full acoustic source-separation system for servo noise or chime reverberation.
-3. `SemanticAnchorDB` retrieves style and playability anchors.
-4. Qwen-VL receives a structured prompt and returns a JSON-like co-creation plan with robot notes.
-5. `ConstrainedMusicPlanner` keeps the generated notes within reachable/playable chime notes.
+3. `SemanticAnchorDB` retrieves the Top-$M$ ($M=3$) style and playability anchors via cosine similarity (`retrieve_top_k`) from a JSON-L anchor bank (or falls back to the 4-mood lightweight preset `semantic_anchors.json` for standalone demos). Setting `use_anchors=False` or `top_m=0` bypasses retrieval completely (`[]`) to reproduce the unanchored `Qwen-VL` baseline.
+4. Frozen Qwen-VL receives the structured prompt (injecting only retrieved style descriptors, technical annotations, and playability tags in A-Qwen mode—never `reference_notes`) and returns a strict JSON co-creation plan (`intent`, `style`, `tempo`, `human_seed`, `robot_role`, `available_notes`, `robot_notes`).
+5. `ConstrainedMusicPlanner` projects generated notes onto reachable/playable C4-B4 chime notes without falling back to copying the human seed on empty outputs.
 6. `GaussianMixtureVisuomotorPolicy` maps the target note and visual observation to a six-DoF robot action in a single forward pass.
 7. `RoboticMusicPerformer` executes the strike and returns to the nominal posture.
 
