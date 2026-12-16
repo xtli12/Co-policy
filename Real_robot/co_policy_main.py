@@ -10,10 +10,14 @@ class CoPolicyFramework:
         self.chat_handler = ChatHandler()
         self.music_creator = VLMMusicCreator()
         
-        # Wake and end vocabulary
-        self.wake_vocs = ['hello', 'music', 'create']
-        self.end_vocs = ['goodbye', 'bye', 'stop']
-        self.music_keywords = ['create', 'play', 'music', 'melody', 'song', 'energetic', 'peaceful', 'dramatic']
+        # Wake and end vocabulary (English and Chinese)
+        self.wake_vocs = ['hello', 'music', 'create', '你好', '音乐', '创作']
+        self.end_vocs = ['goodbye', 'bye', 'stop', '再见', '停止']
+        self.music_keywords = [
+            'create', 'play', 'music', 'melody', 'song',
+            'energetic', 'peaceful', 'dramatic', 'joyful',
+            '音乐', '创作', '演奏', '欢快', '平静', '激昂', '戏剧', '伴奏',
+        ]
     
     def judge_voc(self, text: str) -> int:
         """Judge voice command type: 1=wake, 2=end, 3=music, 0=other"""
@@ -51,7 +55,7 @@ class CoPolicyFramework:
         """Process music creation commands through VLM"""
         try:
             # Check if it's a music creation request
-            if any(keyword in text.lower() for keyword in ['create', 'play', 'music']):
+            if any(keyword in text.lower() for keyword in ['create', 'play', 'music', '音乐', '创作', '演奏', '伴奏']):
                 print(f"Processing music command: {text}")
                 
                 # Use semantic anchors, constrained planning, and GMP execution

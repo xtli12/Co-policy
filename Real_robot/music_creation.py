@@ -1,8 +1,10 @@
+import hashlib
 import json
+import math
 import os
 import re
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import librosa
 import numpy as np
@@ -84,38 +86,71 @@ class MusicNoteExtractor:
 
 
 class SemanticAnchorDB:
-    """Semantic anchor bank used before VLM inference.
+    """Semantic anchor bank with Top-M cosine-similarity retrieval before VLM inference.
 
-    Anchors are guardrails rather than a closed lookup table: they expose style,
-    musical constraints, and robot playability tags to the VLM prompt.
+    Full paper experiments query a 200-entry JSON-L anchor bank (e.g.,
+    ``semantic_anchors_200.jsonl``) via Top-M (M = 3) cosine similarity over
+    multimodal query/anchor embeddings (Eq. 12). When a full JSON-L bank is not
+    present locally, this class falls back cleanly to the bundled four-mood
+    lightweight demo preset (``semantic_anchors.json``) while keeping the same
+    Top-M retrieval API.
     """
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(
+        self,
+        db_path: Optional[str] = None,
+        embedding_model: Optional[str] = None,
+        feature_dim: int = 512,
+    ):
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        self.db_path = db_path or os.path.join(base_dir, "semantic_anchors.json")
-        self.anchors = self._load_anchors()
+        if db_path is None:
+            full_bank = os.path.join(base_dir, "semantic_anchors_200.jsonl")
+            demo_bank = os.path.join(base_dir, "semantic_anchors.json")
+            self.db_path = full_bank if os.path.exists(full_bank) else demo_bank
+        else:
+            self.db_path = db_path
+        self.feature_dim = feature_dim
+        self._st_encoder = None
+        if embedding_model:
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                self._st_encoder = SentenceTransformer(embedding_model)
+            except Exception:
+                self._st_encoder = None
+
+        self.anchors, self.records = self._load_anchors()
+        self._record_embeddings = self._build_index(self.records)
 
     def _default_anchors(self) -> Dict[str, Dict]:
         return {
             "joyful": {
+                "score_id": "DEMO_JOYFUL",
+                "mood": "joyful",
                 "style_descriptor": "joyful melody",
                 "technical_annotation": "allegro moderato, 4/4 time",
                 "tempo_range": [120, 140],
                 "robot_playability_tags": ["short motif", "clear onset", "reachable bells"],
             },
             "energetic": {
+                "score_id": "DEMO_ENERGETIC",
+                "mood": "energetic",
                 "style_descriptor": "energetic rhythm",
                 "technical_annotation": "vivace, syncopated rhythm",
                 "tempo_range": [140, 180],
                 "robot_playability_tags": ["limited leaps", "strong onsets", "stable tempo"],
             },
             "peaceful": {
+                "score_id": "DEMO_PEACEFUL",
+                "mood": "peaceful",
                 "style_descriptor": "peaceful harmony",
                 "technical_annotation": "andante, legato phrasing",
                 "tempo_range": [60, 80],
                 "robot_playability_tags": ["slow tempo", "gentle strike", "small interval"],
             },
             "dramatic": {
+                "score_id": "DEMO_DRAMATIC",
+                "mood": "dramatic",
                 "style_descriptor": "dramatic expression",
                 "technical_annotation": "forte, staccato expression",
                 "tempo_range": [100, 120],
@@ -123,14 +158,294 @@ class SemanticAnchorDB:
             },
         }
 
-    def _load_anchors(self) -> Dict[str, Dict]:
-        if os.path.exists(self.db_path):
+    def _load_anchors(self) -> Tuple[Dict[str, Dict], List[Dict]]:
+        if not os.path.exists(self.db_path):
+            defaults = self._default_anchors()
+            return defaults, list(defaults.values())
+
+        if self.db_path.lower().endswith(".jsonl"):
+            records: List[Dict] = []
             with open(self.db_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        return self._default_anchors()
+                for idx, raw_line in enumerate(f):
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    rec = json.loads(line)
+                    rec.setdefault("score_id", f"A{idx + 1:03d}")
+                    records.append(rec)
+            by_key = {str(r.get("mood", r["score_id"])): r for r in records}
+            return by_key, records
+
+        with open(self.db_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            records = []
+            for idx, rec in enumerate(data):
+                rec = dict(rec)
+                rec.setdefault("score_id", f"A{idx + 1:03d}")
+                records.append(rec)
+            by_key = {str(r.get("mood", r["score_id"])): r for r in records}
+            return by_key, records
+
+        by_key = dict(data)
+        records = []
+        for key, rec in by_key.items():
+            entry = dict(rec)
+            entry.setdefault("mood", key)
+            entry.setdefault("score_id", f"DEMO_{key.upper()}")
+            records.append(entry)
+        return by_key, records
+
+    _BILINGUAL_MUSICAL_LEXICON: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+        (
+            ("欢快", "快乐", "开心", "喜悦", "愉快", "轻快", "明亮", "活泼"),
+            "joyful melody allegro moderato bright short motif clear onset",
+        ),
+        (
+            ("平静", "安静", "宁静", "柔和", "舒缓", "温柔", "悠扬", "慢板", "安详", "恬静"),
+            "peaceful harmony tranquil andante adagio slow tempo gentle strike legato small interval",
+        ),
+        (
+            ("激昂", "活力", "动感", "热烈", "快速", "奔放", "紧凑", "切分", "欢腾", "快板"),
+            "energetic rhythm vivace syncopated fast strong onsets stable tempo",
+        ),
+        (
+            ("戏剧", "强烈", "紧张", "激越", "庄重", "磅礴", "有力", "重音", "断奏", "深沉"),
+            "dramatic expression tension forte marcato staccato accented strike",
+        ),
+        (
+            ("伴奏", "协奏", "合奏", "对奏", "双人", "配合", "和声"),
+            "accompaniment broken chord consonant thirds fifths sixths bimanual dyads",
+        ),
+    )
+
+    @classmethod
+    def _normalize_multilingual_text(cls, text: str) -> str:
+        """Append canonical English musical descriptors for Chinese musical cues."""
+        if not text:
+            return ""
+        extras: List[str] = []
+        for keywords, expansion in cls._BILINGUAL_MUSICAL_LEXICON:
+            if any(kw in text for kw in keywords):
+                extras.append(expansion)
+        if not extras:
+            return text
+        return f"{text} {' '.join(extras)}"
+
+    @staticmethod
+    def _extract_pitch_features(pitches: Sequence[int]) -> Tuple[np.ndarray, str]:
+        """Compute 16-D pitch/contour features and symbolic melodic contour cues."""
+        p_vec = np.zeros(16, dtype=np.float32)
+        if not pitches:
+            return p_vec, ""
+
+        vals = [int(p) for p in pitches]
+        pc = np.zeros(12, dtype=np.float32)
+        for p in vals:
+            pc[p % 12] += 1.0
+        pc_norm = float(np.linalg.norm(pc))
+        if pc_norm > 1e-12:
+            pc /= pc_norm
+        p_vec[:12] = pc * 0.55
+
+        mean_pitch = float(np.mean(vals))
+        span = float(max(vals) - min(vals))
+        diffs = [vals[i + 1] - vals[i] for i in range(len(vals) - 1)]
+        abs_diffs = [abs(d) for d in diffs]
+        mean_abs_diff = float(np.mean(abs_diffs)) if abs_diffs else 0.0
+        max_abs_diff = float(max(abs_diffs)) if abs_diffs else 0.0
+        net_dir = float(vals[-1] - vals[0]) if len(vals) >= 2 else 0.0
+
+        p_vec[12] = float(np.clip((mean_pitch - 60.0) / 12.0, 0.0, 1.0)) * 0.45
+        p_vec[13] = float(np.clip(span / 12.0, 0.0, 1.0)) * 0.45
+        p_vec[14] = float(np.clip(mean_abs_diff / 7.0, 0.0, 1.0)) * 0.50
+        p_vec[15] = float(np.clip(net_dir / 12.0, -1.0, 1.0)) * 0.35
+
+        cues: List[str] = []
+        if mean_abs_diff <= 2.2 and span <= 5.0:
+            cues.append("small interval stepwise legato gentle")
+        elif mean_abs_diff <= 4.5 and span < 8.0:
+            if net_dir >= 0.0:
+                cues.append("short motif broken chord joyful bright")
+            else:
+                cues.append("peaceful harmony cadence gentle")
+        else:
+            if net_dir < 0.0:
+                cues.append("dramatic expression accented strike forte")
+            else:
+                cues.append("energetic rhythm syncopated strong onsets")
+
+        if mean_pitch >= 67.5:
+            cues.append("bright energetic")
+        elif mean_pitch <= 63.0:
+            cues.append("peaceful gentle")
+        else:
+            cues.append("moderato melody")
+
+        return p_vec, " ".join(cues)
+
+    @staticmethod
+    def _anchor_prototype_pitches(anchor: Dict) -> Optional[List[int]]:
+        """Return reference_notes for indexing only (never injected into VLM prompts),
+        or deterministic tag-derived prototype contours for lightweight presets."""
+        ref_notes = anchor.get("reference_notes")
+        if isinstance(ref_notes, list) and len(ref_notes) > 0:
+            return [int(n) for n in ref_notes]
+        mood = str(anchor.get("mood", "")).lower()
+        tags = " ".join(str(t).lower() for t in anchor.get("robot_playability_tags", []))
+        if "peaceful" in mood or "small interval" in tags:
+            return [60, 62, 64, 62, 60]
+        if "energetic" in mood or "syncopated" in str(anchor.get("technical_annotation", "")).lower():
+            return [60, 67, 64, 71, 69, 67]
+        if "dramatic" in mood or "accented strike" in tags:
+            return [69, 64, 60, 71, 64]
+        if "joyful" in mood or "short motif" in tags:
+            return [64, 65, 67, 65, 64, 62]
+        return None
+
+    @staticmethod
+    def _anchor_text(anchor: Dict) -> str:
+        parts = [
+            str(anchor.get("mood", "")),
+            str(anchor.get("source", "")),
+            str(anchor.get("style_descriptor", "")),
+            str(anchor.get("technical_annotation", "")),
+            " ".join(str(t) for t in anchor.get("robot_playability_tags", [])),
+        ]
+        tempo_range = anchor.get("tempo_range")
+        if isinstance(tempo_range, (list, tuple)) and len(tempo_range) == 2:
+            parts.append(f"tempo {tempo_range[0]} {tempo_range[1]} bpm")
+        return " ".join(p for p in parts if p).strip().lower()
+
+    def _hash_embed(
+        self,
+        text: str,
+        tempo_bpm: Optional[float] = None,
+        pitch_notes: Optional[Sequence[int]] = None,
+    ) -> np.ndarray:
+        """Deterministic L2-normalized multilingual token + CJK + tempo + pitch embedding."""
+        vec = np.zeros(self.feature_dim, dtype=np.float32)
+        numeric_dim = 20
+        text_dim = self.feature_dim - numeric_dim
+        norm_text = self._normalize_multilingual_text(text)
+
+        features: List[Tuple[str, float]] = []
+        tokens = re.findall(r"[a-z0-9]+", norm_text.lower())
+        for tok in tokens:
+            features.append((f"w:{tok}", 2.0))
+            if len(tok) >= 3:
+                for i in range(len(tok) - 2):
+                    features.append((f"g:{tok[i : i + 3]}", 0.5))
+
+        cjk_uni_w = 0.35 if norm_text != text else 1.5
+        cjk_bi_w = 0.50 if norm_text != text else 2.0
+        for chunk in re.findall(r"[\u4e00-\u9fff]+", text):
+            for ch in chunk:
+                features.append((f"c1:{ch}", cjk_uni_w))
+            for i in range(len(chunk) - 1):
+                features.append((f"c2:{chunk[i : i + 2]}", cjk_bi_w))
+
+        for feat, weight in features:
+            digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+            idx = int.from_bytes(digest[:4], "little") % text_dim
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vec[idx] += sign * weight
+
+        if tempo_bpm is not None:
+            t_norm = float(np.clip((tempo_bpm - 60.0) / 120.0, 0.0, 1.0))
+            vec[text_dim + 0] = 1.0 - t_norm
+            vec[text_dim + 1] = t_norm
+            vec[text_dim + 2] = math.cos(math.pi * t_norm)
+            vec[text_dim + 3] = math.sin(math.pi * t_norm)
+
+        if pitch_notes:
+            p_vec, _ = self._extract_pitch_features(pitch_notes)
+            vec[text_dim + 4 : text_dim + 20] = p_vec
+
+        norm = float(np.linalg.norm(vec))
+        return vec / norm if norm > 1e-12 else vec
+
+    def _embed_text(
+        self,
+        text: str,
+        tempo_bpm: Optional[float] = None,
+        pitch_notes: Optional[Sequence[int]] = None,
+    ) -> np.ndarray:
+        if self._st_encoder is not None:
+            norm_text = self._normalize_multilingual_text(text)
+            vec = np.asarray(self._st_encoder.encode(norm_text, normalize_embeddings=True), dtype=np.float32)
+            return vec
+        return self._hash_embed(text, tempo_bpm=tempo_bpm, pitch_notes=pitch_notes)
+
+    def _build_index(self, records: List[Dict]) -> np.ndarray:
+        embs: List[np.ndarray] = []
+        for rec in records:
+            pre = rec.get("embedding")
+            if isinstance(pre, list) and len(pre) > 0:
+                v = np.asarray(pre, dtype=np.float32)
+                n = float(np.linalg.norm(v))
+                embs.append(v / n if n > 1e-12 else v)
+                continue
+            tempo_range = rec.get("tempo_range")
+            mid_tempo = None
+            if isinstance(tempo_range, (list, tuple)) and len(tempo_range) == 2:
+                mid_tempo = 0.5 * (float(tempo_range[0]) + float(tempo_range[1]))
+            proto_pitches = self._anchor_prototype_pitches(rec)
+            anchor_text = self._anchor_text(rec)
+            if proto_pitches:
+                _, contour_cues = self._extract_pitch_features(proto_pitches)
+                if contour_cues:
+                    anchor_text = f"{anchor_text} {contour_cues}"
+            embs.append(self._embed_text(anchor_text, tempo_bpm=mid_tempo, pitch_notes=proto_pitches))
+        return np.vstack(embs) if embs else np.zeros((0, self.feature_dim), dtype=np.float32)
+
+    def retrieve_top_k(
+        self,
+        user_command: str,
+        seed_notes: Optional[List[Tuple[int, float, float]]] = None,
+        top_k: int = 3,
+    ) -> List[Dict]:
+        """Retrieve Top-M anchors by cosine similarity cos(phi(q_t), phi(a_j))."""
+        if not self.records or int(top_k) <= 0:
+            return []
+        query_parts = [user_command]
+        est_tempo: Optional[float] = None
+        seed_pitches: Optional[List[int]] = None
+        if seed_notes:
+            seed_pitches = [int(p) for (p, _, _) in seed_notes]
+            if seed_pitches:
+                _, contour_cues = self._extract_pitch_features(seed_pitches)
+                if contour_cues:
+                    query_parts.append(contour_cues)
+            durations = [float(d) for (_, d, _) in seed_notes if float(d) > 0.05]
+            if durations:
+                est_tempo = float(np.clip(60.0 / float(np.median(durations)), 60.0, 180.0))
+                if est_tempo >= 135.0:
+                    query_parts.append("vivace fast energetic rhythm")
+                elif est_tempo <= 85.0:
+                    query_parts.append("andante slow peaceful legato")
+                else:
+                    query_parts.append("allegro moderato clear rhythm")
+        query_str = " ".join(query_parts)
+        q_vec = self._embed_text(query_str, tempo_bpm=est_tempo, pitch_notes=seed_pitches)
+        if self._record_embeddings.shape[1] != q_vec.shape[0]:
+            q_vec = self._hash_embed(query_str, tempo_bpm=est_tempo, pitch_notes=seed_pitches)
+        scores = self._record_embeddings @ q_vec
+        k = min(int(top_k), len(self.records))
+        ranked = np.argsort(-scores)[:k]
+        results: List[Dict] = []
+        for idx in ranked:
+            item = dict(self.records[int(idx)])
+            item["retrieval_score"] = round(float(scores[int(idx)]), 4)
+            results.append(item)
+        return results
 
     def get_anchor(self, style_key: str) -> Dict:
-        return self.anchors.get(style_key, self.anchors["joyful"])
+        if style_key in self.anchors:
+            return self.anchors[style_key]
+        if "joyful" in self.anchors:
+            return self.anchors["joyful"]
+        return self.records[0]
 
 
 class ConstrainedMusicPlanner:
@@ -139,10 +454,15 @@ class ConstrainedMusicPlanner:
     def __init__(self, available_notes: Optional[List[int]] = None):
         self.available_notes = available_notes or [60, 62, 64, 65, 67, 69, 71]
 
-    def constrain(self, generated_notes: List[int], human_seed: List[Tuple[int, float, float]]) -> List[int]:
-        playable = [self._nearest_available(n) for n in generated_notes]
-        if not playable and human_seed:
-            playable = [self._nearest_available(n[0]) for n in human_seed]
+    def constrain(
+        self,
+        generated_notes: List[int],
+        human_seed: Optional[List[Tuple[int, float, float]]] = None,
+    ) -> List[int]:
+        """Project generated MIDI notes onto playable C4-B4 chimes without echoing human_seed."""
+        if not generated_notes or not self.available_notes:
+            return []
+        playable = [self._nearest_available(int(n)) for n in generated_notes]
         return playable[:16]
 
     def _nearest_available(self, note: int) -> int:
@@ -280,20 +600,42 @@ class RoboticMusicPerformer:
 class VLMMusicCreator:
     """Co-policy pipeline: semantic anchors, constrained planning, and GMP execution."""
 
-    def __init__(self, dry_run_robot: bool = False):
+    def __init__(
+        self,
+        dry_run_robot: bool = False,
+        anchor_db_path: Optional[str] = None,
+        top_m: int = 3,
+        use_anchors: bool = True,
+    ):
         self.conversation = QwenVLConversation()
         self.speech_handler = SpeechHandler()
         self.note_extractor = MusicNoteExtractor()
-        self.anchor_db = SemanticAnchorDB()
+        self.anchor_db = SemanticAnchorDB(db_path=anchor_db_path)
+        self.top_m = max(0, int(top_m))
+        self.use_anchors = bool(use_anchors) and (self.top_m > 0)
         self.planner = ConstrainedMusicPlanner()
         self.gmp_policy = GaussianMixtureVisuomotorPolicy()
         self.robot = RoboticMusicPerformer(dry_run=dry_run_robot)
 
-    def create_music_prompt(self, user_command: str, notes: List[Tuple[int, float, float]], style_anchor: Dict) -> str:
-        """Create a structured prompt for co-creation planning."""
+    def create_music_prompt(
+        self,
+        user_command: str,
+        notes: List[Tuple[int, float, float]],
+        style_anchor: Optional[Union[Dict, Sequence[Dict]]] = None,
+        available_notes: Optional[List[int]] = None,
+    ) -> str:
+        """Create a structured prompt for co-creation planning.
+
+        Accepts ``None`` / empty sequence (unanchored Qwen-VL baseline bypassing
+        anchor injection), a single anchor dict (lightweight single-anchor demo),
+        or a sequence of Top-M retrieved anchor dicts (A-Qwen pipeline, Eq. 12).
+        Anchor ``reference_notes`` are indexing metadata only and are never
+        injected into the VLM prompt.
+        """
         notes_str = " | ".join([f"Note{n[0]}" for n in notes]) or "None"
-        playability = ", ".join(style_anchor.get("robot_playability_tags", []))
-        return f"""You are a musical co-creator for a physical chime-playing robot.
+        if isinstance(style_anchor, dict) and available_notes is None:
+            playability = ", ".join(style_anchor.get("robot_playability_tags", []))
+            return f"""You are a musical co-creator for a physical chime-playing robot.
 Generate a complementary response rather than copying the human seed.
 Return JSON with fields: intent, style, tempo, human_seed, robot_role, available_notes, and robot_notes.
 
@@ -302,6 +644,46 @@ Robot playability constraints: {playability}
 Current human seed notes: [{notes_str}]
 User command: {user_command}
 """
+
+        if style_anchor is None:
+            anchors: List[Dict] = []
+        elif isinstance(style_anchor, dict):
+            anchors = [style_anchor]
+        else:
+            anchors = list(style_anchor)
+
+        anchor_lines: List[str] = []
+        tags: List[str] = []
+        for idx, anc in enumerate(anchors, start=1):
+            # Only stylistic/tempo descriptors and playability tags enter the prompt;
+            # corpus reference_notes are never exposed to the VLM.
+            anchor_lines.append(
+                f"Style anchor {idx}: {anc['style_descriptor']} - {anc['technical_annotation']}"
+            )
+            for tag in anc.get("robot_playability_tags", []):
+                if tag not in tags:
+                    tags.append(tag)
+
+        avail = available_notes if available_notes is not None else self.planner.available_notes
+        prompt_lines = [
+            "You are a musical co-creator for a physical chime-playing robot.",
+            "Generate a complementary response rather than copying the human seed.",
+            "Return strict JSON with fields: intent, style, tempo, human_seed, "
+            "robot_role, available_notes, and robot_notes.",
+            "",
+        ]
+        if anchor_lines:
+            prompt_lines.extend(anchor_lines)
+            if tags:
+                prompt_lines.append(f"Robot playability constraints: {', '.join(tags)}")
+        prompt_lines.extend(
+            [
+                f"Available chime notes (MIDI C4-B4): {avail}",
+                f"Current human seed notes: [{notes_str}]",
+                f"User command: {user_command}",
+            ]
+        )
+        return "\n".join(prompt_lines) + "\n"
 
     def extract_music_from_response(self, response: str) -> List[int]:
         """Extract robot MIDI notes from a VLM JSON response or fallback text."""
@@ -333,9 +715,18 @@ User command: {user_command}
         """Run semantic grounding, constrained planning, and robotic execution."""
         try:
             current_notes = self.note_extractor.extract_notes(audio_data) if audio_data is not None else []
-            style_key = self._infer_style(user_input)
-            style_anchor = self.anchor_db.get_anchor(style_key)
-            prompt = self.create_music_prompt(user_input, current_notes, style_anchor)
+            if self.use_anchors and self.top_m > 0:
+                retrieved_anchors = self.anchor_db.retrieve_top_k(
+                    user_input, seed_notes=current_notes, top_k=self.top_m
+                )
+            else:
+                retrieved_anchors = []
+            prompt = self.create_music_prompt(
+                user_input,
+                current_notes,
+                retrieved_anchors,
+                available_notes=self.planner.available_notes,
+            )
 
             response_stream = self.conversation.interact(user_input=prompt, user_image=None, use_history=False)
             full_response = ""
@@ -360,7 +751,7 @@ User command: {user_command}
 
     @staticmethod
     def _infer_style(user_input: str) -> str:
-        text = user_input.lower()
+        text = SemanticAnchorDB._normalize_multilingual_text(user_input).lower()
         if "energetic" in text:
             return "energetic"
         if "peaceful" in text:

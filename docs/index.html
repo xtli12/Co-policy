@@ -74,8 +74,8 @@
             <figcaption>Semantic music co-creation</figcaption>
           </figure>
           <figure>
-            <img src="https://raw.githubusercontent.com/xtli12/Co-policy/main/figs/Co-create/concerto2_5x.gif" alt="Concerto co-creation demo" />
-            <figcaption>Concerto co-creation</figcaption>
+            <img src="https://raw.githubusercontent.com/xtli12/Co-policy/main/figs/Co-create/concerto2_5x.gif" alt="Duet accompaniment demo" />
+            <figcaption>Duet accompaniment</figcaption>
           </figure>
           <figure>
             <img src="https://raw.githubusercontent.com/xtli12/Co-policy/main/figs/Co-create/generalization.gif" alt="GMP generalization demo" />
@@ -363,35 +363,39 @@
               <text class="a-lane" x="96" y="172">ROBOT</text>
               <text class="a-lane-sub" x="96" y="186" data-lane-sub>answers</text>
 
-              <!-- instrument state the camera reported -->
+              <!-- instrument state the camera reported (7-bell C4-B4 rack) -->
               <g data-bells>
                 <text class="a-lane" x="96" y="268">BELLS</text>
                 <text class="a-lane-sub" x="96" y="282" data-bells-sub>camera checked</text>
                 <g class="a-bell">
-                  <path d="M118 246 L168 246 L182 290 L104 290 Z" />
-                  <text x="143" y="276">C</text>
+                  <path d="M115 246 L159 246 L170 290 L104 290 Z" />
+                  <text x="137" y="276">C</text>
                 </g>
                 <g class="a-bell">
-                  <path d="M212 246 L262 246 L276 290 L198 290 Z" />
-                  <text x="237" y="276">D</text>
+                  <path d="M197 246 L241 246 L252 290 L186 290 Z" />
+                  <text x="219" y="276">D</text>
                 </g>
                 <g class="a-bell">
-                  <path d="M306 246 L356 246 L370 290 L292 290 Z" />
-                  <text x="331" y="276">E</text>
+                  <path d="M279 246 L323 246 L334 290 L268 290 Z" />
+                  <text x="301" y="276">E</text>
                 </g>
                 <g class="a-bell is-blocked">
-                  <path d="M400 246 L450 246 L464 290 L386 290 Z" />
-                  <text x="425" y="276">F</text>
-                  <line x1="392" y1="288" x2="458" y2="248" />
-                  <text class="a-bell-tag" x="425" y="308">unavailable</text>
+                  <path d="M361 246 L405 246 L416 290 L350 290 Z" />
+                  <text x="383" y="276">F</text>
+                  <line x1="355" y1="288" x2="411" y2="248" />
+                  <text class="a-bell-tag" x="383" y="308">unavailable</text>
                 </g>
                 <g class="a-bell">
-                  <path d="M494 246 L544 246 L558 290 L480 290 Z" />
-                  <text x="519" y="276">G</text>
+                  <path d="M443 246 L487 246 L498 290 L432 290 Z" />
+                  <text x="465" y="276">G</text>
                 </g>
                 <g class="a-bell">
-                  <path d="M588 246 L638 246 L652 290 L574 290 Z" />
-                  <text x="613" y="276">A</text>
+                  <path d="M525 246 L569 246 L580 290 L514 290 Z" />
+                  <text x="547" y="276">A</text>
+                </g>
+                <g class="a-bell">
+                  <path d="M607 246 L651 246 L662 290 L596 290 Z" />
+                  <text x="629" y="276">B</text>
                 </g>
               </g>
             </svg>
@@ -414,7 +418,7 @@
               class="anchor-svg"
               viewBox="0 0 720 214"
               role="img"
-              aria-label="Retained expert scores rise from 61.6 to 74.8 in semantic music co-creation and from 51.4 to 62.0 in concerto co-creation"
+              aria-label="Retained expert scores rise from 61.6 to 74.8 in semantic music co-creation and from 51.4 to 62.0 in duet accompaniment"
             >
               <g class="a-grid-v">
                 <line x1="150" y1="30" x2="150" y2="182" />
@@ -435,16 +439,16 @@
               <text class="a-row" x="142" y="49">Qwen-VL</text>
               <rect class="a-bar is-base" x="150" y="36" width="326" height="18" />
               <text class="a-val" x="484" y="49">61.6</text>
-              <text class="a-row" x="142" y="76">anchored F-Qwen</text>
+              <text class="a-row" x="142" y="76">A-Qwen (anchored)</text>
               <rect class="a-bar is-anchored" x="150" y="63" width="396" height="18" />
               <text class="a-val is-strong" x="554" y="76">74.8</text>
               <text class="a-delta" x="600" y="76">+13.2</text>
 
-              <text class="a-group" x="0" y="114">CONCERTO CO-CREATION</text>
+              <text class="a-group" x="0" y="114">DUET ACCOMPANIMENT</text>
               <text class="a-row" x="142" y="141">Qwen-VL</text>
               <rect class="a-bar is-base" x="150" y="128" width="272" height="18" />
               <text class="a-val" x="430" y="141">51.4</text>
-              <text class="a-row" x="142" y="168">anchored F-Qwen</text>
+              <text class="a-row" x="142" y="168">A-Qwen (anchored)</text>
               <rect class="a-bar is-anchored" x="150" y="155" width="329" height="18" />
               <text class="a-val is-strong" x="487" y="168">62.0</text>
               <text class="a-delta" x="533" y="168">+10.6</text>
