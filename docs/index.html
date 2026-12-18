@@ -10,8 +10,8 @@
     />
     <!-- GitHub Pages serves these with max-age=600, so bump ?v= on every change
          or a returning reader keeps the previous stylesheet and script. -->
-    <link rel="stylesheet" href="styles.css?v=5" />
-    <script src="app.js?v=5" defer></script>
+    <link rel="stylesheet" href="styles.css?v=6" />
+    <script src="app.js?v=6" defer></script>
   </head>
   <body>
     <div class="page">
@@ -26,11 +26,13 @@
 
       <main id="top">
         <section class="title-block">
-          <h1>Co-policy: Responsive Human-Robot Co-Creation for Musical Performances</h1>
+          <h1>Co-policy for Responsive Human-Robot Co-Creation in Musical Performances</h1>
         </section>
 
         <section class="prose meta-block" aria-label="Paper metadata">
           <div class="meta-grid">
+            <div>Authors</div>
+            <div>Xuetao Li, Sheng Liu, and Miao Li (Wuhan University)</div>
             <div>Email</div>
             <div>
               <span class="dotted">xtli312@whu.edu.cn</span>
@@ -335,38 +337,34 @@
               <g data-track="anchored">
                 <line class="a-answer" x1="114" y1="118" x2="664" y2="118" />
                 <path class="a-answer-head" d="M382 120 l14 0 l-7 12 z" />
-                <text class="a-copy-note" x="114" y="110">re-composed over the same beat grid</text>
+                <text class="a-copy-note" x="114" y="110">12-note broken-chord JSON plan (132 BPM)</text>
                 <g class="a-note is-anchored">
                   <rect x="114" y="152" width="120" height="42" />
-                  <text x="174" y="179">C</text>
-                  <text class="a-accent" x="122" y="148">&gt;</text>
+                  <text x="174" y="179">C4 E4 G4</text>
                 </g>
                 <g class="a-note is-anchored">
                   <rect x="254" y="152" width="120" height="42" />
-                  <text x="314" y="179">G</text>
-                  <text class="a-accent" x="262" y="148">&gt;</text>
+                  <text x="314" y="179">G4 B4 D4</text>
                 </g>
                 <g class="a-note is-anchored">
                   <rect x="394" y="152" width="120" height="42" />
-                  <text x="454" y="179">Am</text>
-                  <text class="a-accent" x="402" y="148">&gt;</text>
+                  <text x="454" y="179">A4 C4 E4</text>
                 </g>
                 <g class="a-note is-anchored">
                   <rect x="534" y="152" width="120" height="42" />
-                  <text x="594" y="179">Em</text>
-                  <text class="a-accent" x="542" y="148">&gt;</text>
+                  <text x="594" y="179">E4 G4 B4</text>
                 </g>
                 <text class="a-synco-note" x="114" y="210">
-                  &gt; accented down-beats, with syncopated accompaniment between them
+                  post-processed: 60/tempo beat pacing &amp; L/R arm routing (C4–E4 left, G4–B4 right)
                 </text>
               </g>
               <text class="a-lane" x="96" y="172">ROBOT</text>
               <text class="a-lane-sub" x="96" y="186" data-lane-sub>answers</text>
 
-              <!-- instrument state the camera reported (7-bell C4-B4 rack) -->
+              <!-- per-session playable-bell annotation (7-bell C4-B4 rack) -->
               <g data-bells>
                 <text class="a-lane" x="96" y="268">BELLS</text>
-                <text class="a-lane-sub" x="96" y="282" data-bells-sub>camera checked</text>
+                <text class="a-lane-sub" x="96" y="282" data-bells-sub>session state</text>
                 <g class="a-bell">
                   <path d="M115 246 L159 246 L170 290 L104 290 Z" />
                   <text x="137" y="276">C</text>
