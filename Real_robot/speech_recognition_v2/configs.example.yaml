@@ -1,0 +1,11 @@
+# Sanitized configuration template for Co-policy real-robot experiments.
+# Copy to speech_recognition_v2/configs.yaml and fill in your API credentials.
+qwen:
+  # Hosted Alibaba Cloud DashScope MultiModalConversation endpoint (frozen weights; no SFT/LoRA)
+  model_name: "qwen-vl-plus"
+  temperature: 0.5
+  api_key: "YOUR_DASHSCOPE_API_KEY"
+
+baidu:
+  api_key: "YOUR_BAIDU_SPEECH_API_KEY"
+  secret_key: "YOUR_BAIDU_SPEECH_SECRET_KEY"

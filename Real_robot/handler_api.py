@@ -6,9 +6,11 @@ import yaml
 
 class QwenVLConversation:
     def __init__(self, config_file='speech_recognition_v2/configs.yaml'):
-        self.configs = yaml.safe_load(open(config_file))
+        with open(config_file, 'r', encoding='utf-8') as f:
+            self.configs = yaml.safe_load(f)
         self.MODEL_NAME = self.configs['qwen']['model_name']
         self.API_KEY = self.configs['qwen']['api_key']
+        self.TEMPERATURE = float(self.configs['qwen'].get('temperature', 0.5))
         self.messages = []
 
     def add_message(self, role, content):
@@ -25,6 +27,7 @@ class QwenVLConversation:
             api_key=self.API_KEY,
             model=self.MODEL_NAME,
             messages=self.messages,
+            temperature=self.TEMPERATURE,
             stream=True,
             incremental_output=True
         )

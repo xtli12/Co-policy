@@ -685,31 +685,52 @@ User command: {user_command}
         )
         return "\n".join(prompt_lines) + "\n"
 
-    def extract_music_from_response(self, response: str) -> List[int]:
-        """Extract robot MIDI notes from a VLM JSON response or fallback text."""
+    def extract_plan_from_response(self, response: str, default_tempo: float = 120.0) -> Tuple[List[int], float]:
+        """Extract robot MIDI notes and planned tempo (BPM) from a VLM JSON response."""
+        tempo_bpm = float(default_tempo)
         try:
             start = response.index("{")
             end = response.rindex("}") + 1
             payload = json.loads(response[start:end])
+            raw_tempo = payload.get("tempo", default_tempo)
+            if raw_tempo is not None:
+                tempo_bpm = float(np.clip(float(raw_tempo), 40.0, 220.0))
             notes = payload.get("robot_notes", [])
-            return [int(n) for n in notes if 20 <= int(n) <= 108]
+            return [int(n) for n in notes if 20 <= int(n) <= 108], tempo_bpm
         except Exception:
             numbers = re.findall(r"\d+", response)
-            return [int(n) for n in numbers if 20 <= int(n) <= 108]
+            return [int(n) for n in numbers if 20 <= int(n) <= 108], tempo_bpm
 
-    def perform_music(self, midi_notes: List[int], image_path: Optional[str] = None):
-        """Perform a note sequence with single-pass GMP action inference."""
+    def extract_music_from_response(self, response: str) -> List[int]:
+        """Extract robot MIDI notes from a VLM JSON response or fallback text."""
+        notes, _ = self.extract_plan_from_response(response)
+        return notes
+
+    @staticmethod
+    def _tempo_to_step_delay(tempo_bpm: float) -> float:
+        """Convert planned tempo (BPM) to inter-strike interval in seconds."""
+        bpm = float(np.clip(float(tempo_bpm), 40.0, 220.0))
+        return float(np.clip(60.0 / bpm, 0.15, 1.2))
+
+    def perform_music(
+        self,
+        midi_notes: List[int],
+        image_path: Optional[str] = None,
+        tempo_bpm: float = 120.0,
+    ):
+        """Perform a note sequence with single-pass GMP action inference paced by tempo."""
         if image_path is None:
             image = np.zeros((384, 384, 3), dtype=np.float32)
         else:
             image = np.load(image_path) if image_path.endswith(".npy") else np.zeros((384, 384, 3), dtype=np.float32)
 
-        print(f"Performing {len(midi_notes)} notes...")
+        step_delay = self._tempo_to_step_delay(tempo_bpm)
+        print(f"Performing {len(midi_notes)} notes at {tempo_bpm:.1f} BPM (step interval {step_delay:.3f}s)...")
         for idx, note in enumerate(midi_notes):
             print(f"Playing note {idx + 1}/{len(midi_notes)}: MIDI {note}")
             joint_angles = self.gmp_policy.predict_action(image, note)
             self.robot.execute_note(joint_angles)
-            time.sleep(0.2)
+            time.sleep(step_delay)
 
     def process_music_creation(self, user_input: str, audio_data: Optional[np.ndarray] = None) -> str:
         """Run semantic grounding, constrained planning, and robotic execution."""
@@ -736,15 +757,18 @@ User command: {user_command}
                 full_response += sentence + " "
 
             print(f"VLM Response: {full_response}")
-            generated_notes = self.extract_music_from_response(full_response)
+            generated_notes, planned_tempo = self.extract_plan_from_response(full_response)
             midi_notes = self.planner.constrain(generated_notes, current_notes)
 
             if not midi_notes:
                 return "Could not generate valid playable notes from VLM response."
 
-            print(f"Playable MIDI notes: {midi_notes}")
-            self.perform_music(midi_notes)
-            return f"Created and performed a constrained co-creative response with {len(midi_notes)} notes: {midi_notes}"
+            print(f"Playable MIDI notes ({planned_tempo:.1f} BPM): {midi_notes}")
+            self.perform_music(midi_notes, tempo_bpm=planned_tempo)
+            return (
+                f"Created and performed a constrained co-creative response at {planned_tempo:.1f} BPM "
+                f"with {len(midi_notes)} notes: {midi_notes}"
+            )
         except Exception as exc:
             print(f"Error in music creation: {exc}")
             return f"Music creation failed: {exc}"
