@@ -22,6 +22,162 @@ except Exception:  # pragma: no cover - robot SDK is optional for offline tests.
     rm_thread_mode_e = None
 
 
+_PITCH_CLASS_OFFSETS: Dict[str, int] = {
+    "C": 0,
+    "D": 2,
+    "E": 4,
+    "F": 5,
+    "G": 7,
+    "A": 9,
+    "B": 11,
+}
+_SCHEMA_KEY_PATTERN = re.compile(
+    r'"(?:intent|style|tempo|human_seed|robot_role|available_notes|robot_notes)"\s*:',
+    re.IGNORECASE,
+)
+
+
+def _parse_note_token(token: object) -> Optional[int]:
+    """Parse a single MIDI note token (int, numeric str, 'Note64', or pitch like 'C4')."""
+    if isinstance(token, bool) or token is None:
+        return None
+    if isinstance(token, (int, np.integer)):
+        val = int(token)
+        return val if 20 <= val <= 108 else None
+    if isinstance(token, (float, np.floating)):
+        if math.isfinite(float(token)):
+            val = int(round(float(token)))
+            return val if 20 <= val <= 108 else None
+        return None
+
+    text = str(token).strip().strip("\"'")
+    if not text:
+        return None
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+        val = int(round(float(text)))
+        return val if 20 <= val <= 108 else None
+
+    m_note = re.fullmatch(r"(?:note|midi)\s*[:#_-]?\s*(\d{2,3})", text, flags=re.IGNORECASE)
+    if m_note:
+        val = int(m_note.group(1))
+        return val if 20 <= val <= 108 else None
+
+    m_pitch = re.fullmatch(r"([A-Ga-g])([#b]?)(-?\d)", text)
+    if m_pitch:
+        letter, accidental, oct_str = m_pitch.groups()
+        midi = (int(oct_str) + 1) * 12 + _PITCH_CLASS_OFFSETS[letter.upper()]
+        if accidental == "#":
+            midi += 1
+        elif accidental == "b":
+            midi -= 1
+        return midi if 20 <= midi <= 108 else None
+    return None
+
+
+def _parse_note_sequence(raw_notes: object) -> List[int]:
+    """Convert a robot_notes JSON array or delimited string into valid MIDI ints."""
+    if raw_notes is None:
+        return []
+    if isinstance(raw_notes, str):
+        tokens = [t for t in re.split(r"[\s,|;/]+", raw_notes.strip()) if t]
+    elif isinstance(raw_notes, (list, tuple)):
+        tokens = list(raw_notes)
+    else:
+        return []
+    parsed: List[int] = []
+    for tok in tokens:
+        val = _parse_note_token(tok)
+        if val is not None:
+            parsed.append(val)
+    return parsed
+
+
+def _clamp_tempo(raw_tempo: object, default_tempo: float) -> float:
+    if isinstance(raw_tempo, bool) or raw_tempo is None:
+        return float(default_tempo)
+    try:
+        val = float(raw_tempo)
+        if math.isfinite(val):
+            return float(np.clip(val, 40.0, 220.0))
+    except (TypeError, ValueError):
+        pass
+    return float(default_tempo)
+
+
+def parse_vlm_music_plan(response: str, default_tempo: float = 120.0) -> Tuple[List[int], float]:
+    """Safely parse (robot_notes, tempo_bpm) from a VLM JSON response.
+
+    Never harvests numbers from ``tempo``, ``human_seed``, or ``available_notes``
+    when JSON is malformed, truncated, or missing ``robot_notes``.
+    """
+    tempo_bpm = float(default_tempo)
+    if not response or not str(response).strip():
+        return [], tempo_bpm
+
+    cleaned = re.sub(r"```(?:json)?", "", str(response), flags=re.IGNORECASE).replace("```", "")
+    decoder = json.JSONDecoder()
+    candidates: List[Dict] = []
+
+    for idx, ch in enumerate(cleaned):
+        if ch != "{":
+            continue
+        snippet = cleaned[idx:]
+        parsed_obj = None
+        try:
+            obj, _ = decoder.raw_decode(snippet)
+            if isinstance(obj, dict):
+                parsed_obj = obj
+        except json.JSONDecodeError:
+            # Retry after stripping trailing commas before ']' or '}'
+            repaired = re.sub(r",\s*([\]}])", r"\1", snippet)
+            try:
+                obj, _ = decoder.raw_decode(repaired)
+                if isinstance(obj, dict):
+                    parsed_obj = obj
+            except json.JSONDecodeError:
+                parsed_obj = None
+        if parsed_obj is not None:
+            candidates.append(parsed_obj)
+
+    if candidates:
+        # Prefer a decoded JSON dict explicitly containing 'robot_notes', else any schema dict.
+        chosen = None
+        for obj in candidates:
+            if "robot_notes" in obj:
+                chosen = obj
+                break
+        if chosen is None:
+            schema_keys = {"intent", "style", "tempo", "human_seed", "robot_role", "available_notes"}
+            for obj in candidates:
+                if schema_keys.intersection(obj.keys()):
+                    chosen = obj
+                    break
+        if chosen is None:
+            chosen = candidates[0]
+
+        tempo_bpm = _clamp_tempo(chosen.get("tempo"), default_tempo)
+        if "robot_notes" not in chosen:
+            return [], tempo_bpm
+        return _parse_note_sequence(chosen.get("robot_notes")), tempo_bpm
+
+    # Targeted fallback for truncated/partial JSON: read ONLY explicit 'tempo' and 'robot_notes' slices.
+    m_tempo = re.search(r'"tempo"\s*:\s*([0-9]+(?:\.[0-9]+)?)', cleaned, flags=re.IGNORECASE)
+    if m_tempo:
+        tempo_bpm = _clamp_tempo(m_tempo.group(1), default_tempo)
+
+    m_notes = re.search(r'"robot_notes"\s*:\s*\[([^\]]*)', cleaned, flags=re.IGNORECASE)
+    if m_notes:
+        slice_txt = m_notes.group(1)
+        return _parse_note_sequence(slice_txt), tempo_bpm
+
+    # If response looks like a JSON/schema payload without 'robot_notes', do NOT scrape other fields.
+    if "{" in cleaned or _SCHEMA_KEY_PATTERN.search(cleaned):
+        return [], tempo_bpm
+
+    # Legacy plain-text note list (no JSON structure or schema keys): e.g., "Note60 | Note64 | Note67"
+    return _parse_note_sequence(cleaned), tempo_bpm
+
+
 class MusicNoteExtractor:
     """Extract symbolic note events from acoustic streams.
 
@@ -465,6 +621,11 @@ class ConstrainedMusicPlanner:
         playable = [self._nearest_available(int(n)) for n in generated_notes]
         return playable[:16]
 
+    @staticmethod
+    def assign_arms(midi_notes: Sequence[int]) -> List[str]:
+        """Deterministic register-based arm routing: C4-E4 (<=64) -> left arm, F4-B4 (>=65) -> right arm."""
+        return ["left" if int(n) <= 64 else "right" for n in midi_notes]
+
     def _nearest_available(self, note: int) -> int:
         return min(self.available_notes, key=lambda candidate: abs(candidate - note))
 
@@ -686,24 +847,12 @@ User command: {user_command}
         return "\n".join(prompt_lines) + "\n"
 
     def extract_plan_from_response(self, response: str, default_tempo: float = 120.0) -> Tuple[List[int], float]:
-        """Extract robot MIDI notes and planned tempo (BPM) from a VLM JSON response."""
-        tempo_bpm = float(default_tempo)
-        try:
-            start = response.index("{")
-            end = response.rindex("}") + 1
-            payload = json.loads(response[start:end])
-            raw_tempo = payload.get("tempo", default_tempo)
-            if raw_tempo is not None:
-                tempo_bpm = float(np.clip(float(raw_tempo), 40.0, 220.0))
-            notes = payload.get("robot_notes", [])
-            return [int(n) for n in notes if 20 <= int(n) <= 108], tempo_bpm
-        except Exception:
-            numbers = re.findall(r"\d+", response)
-            return [int(n) for n in numbers if 20 <= int(n) <= 108], tempo_bpm
+        """Extract robot MIDI notes and planned tempo (BPM) safely from a VLM JSON response."""
+        return parse_vlm_music_plan(response, default_tempo=default_tempo)
 
     def extract_music_from_response(self, response: str) -> List[int]:
-        """Extract robot MIDI notes from a VLM JSON response or fallback text."""
-        notes, _ = self.extract_plan_from_response(response)
+        """Extract robot MIDI notes safely from a VLM JSON response."""
+        notes, _ = parse_vlm_music_plan(response)
         return notes
 
     @staticmethod
@@ -718,16 +867,17 @@ User command: {user_command}
         image_path: Optional[str] = None,
         tempo_bpm: float = 120.0,
     ):
-        """Perform a note sequence with single-pass GMP action inference paced by tempo."""
+        """Perform a note sequence with deterministic tempo pacing, register arm routing, and GMP inference."""
         if image_path is None:
             image = np.zeros((384, 384, 3), dtype=np.float32)
         else:
             image = np.load(image_path) if image_path.endswith(".npy") else np.zeros((384, 384, 3), dtype=np.float32)
 
         step_delay = self._tempo_to_step_delay(tempo_bpm)
+        arms = self.planner.assign_arms(midi_notes)
         print(f"Performing {len(midi_notes)} notes at {tempo_bpm:.1f} BPM (step interval {step_delay:.3f}s)...")
-        for idx, note in enumerate(midi_notes):
-            print(f"Playing note {idx + 1}/{len(midi_notes)}: MIDI {note}")
+        for idx, (note, arm) in enumerate(zip(midi_notes, arms)):
+            print(f"Playing note {idx + 1}/{len(midi_notes)}: MIDI {note} [{arm} arm]")
             joint_angles = self.gmp_policy.predict_action(image, note)
             self.robot.execute_note(joint_angles)
             time.sleep(step_delay)
