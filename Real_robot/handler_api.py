@@ -17,13 +17,9 @@ class QwenVLConversation:
         """Adds a message to the conversation history."""
         self.messages.append({"role": role, "content": content})
 
-    def generate_response_stream(self):
-        """
-        Calls the API to generate a response in streaming mode.
-        
-        Yields one sentence at a time based on punctuation marks (e.g., periods, commas).
-        """
-        responses = MultiModalConversation.call(
+    def _call_stream(self):
+        """Open the streaming API call and return the raw response iterator."""
+        return MultiModalConversation.call(
             api_key=self.API_KEY,
             model=self.MODEL_NAME,
             messages=self.messages,
@@ -31,6 +27,40 @@ class QwenVLConversation:
             stream=True,
             incremental_output=True
         )
+
+    @staticmethod
+    def _chunk_text(response):
+        """Return the incremental text of one streamed chunk ('' if absent)."""
+        try:
+            content = response["output"]["choices"][0]["message"]["content"]
+            if content:
+                return content[0]["text"] or ""
+        except (KeyError, IndexError, TypeError):
+            pass
+        return ""
+
+    def generate_response_raw(self):
+        """
+        Yields the streamed response chunks verbatim and in order, with no
+        sentence splitting, stripping, or re-spacing.
+
+        Use this for structured (JSON) output: splitting on '.', '!' or '?' is
+        meant for speech synthesis and would break decimals such as ``72.5``.
+        """
+        for response in self._call_stream():
+            text_output = self._chunk_text(response)
+            if text_output:
+                yield text_output
+
+    def generate_response_stream(self):
+        """
+        Calls the API to generate a response in streaming mode.
+
+        Yields one sentence at a time based on punctuation marks (e.g., periods, commas).
+        Intended for spoken replies; structured output should use
+        ``generate_response_raw`` / ``interact_raw`` instead.
+        """
+        responses = self._call_stream()
 
         buffer = ""  # Temporary storage for accumulating partial sentences
         for response in responses:
@@ -81,6 +111,22 @@ class QwenVLConversation:
         
         # Return the response stream generator
         return self.generate_response_stream()
+
+    def interact_raw(self, user_input, user_image=None, use_history=True):
+        """
+        Same request as ``interact``, but returns the complete response as one
+        string built by losslessly concatenating the raw streamed chunks.
+        Use this when the reply is structured (e.g., a JSON music plan).
+        """
+        content = []
+        if user_image:
+            content.append({"image": user_image})
+        if user_input:
+            content.append({"text": user_input})
+        if use_history is False:
+            self.messages = []
+        self.add_message("user", content)
+        return "".join(self.generate_response_raw())
 
 
 # Usage example

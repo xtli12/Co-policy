@@ -73,11 +73,13 @@ The real-robot pipeline extracts high-level note events from audio. It does not 
 
 ## Citation
 
+The manuscript is currently **under review** and has not been published. Until a published version exists, please cite it as an unpublished manuscript:
+
 ```bibtex
-@article{li2026copolicy,
+@unpublished{li2026copolicy,
   title={Co-policy for responsive human-robot co-creation in musical performances},
   author={Li, Xuetao and Liu, Sheng and Li, Miao},
-  journal={Science China Information Sciences},
+  note={Manuscript under review},
   year={2026}
 }
 ```

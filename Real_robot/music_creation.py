@@ -4,7 +4,7 @@ import math
 import os
 import re
 import time
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import librosa
 import numpy as np
@@ -909,13 +909,42 @@ User command: {user_command}
         bpm = float(np.clip(float(tempo_bpm), 40.0, 220.0))
         return float(np.clip(60.0 / bpm, 0.15, 1.2))
 
+    def _collect_plan_response(self, prompt: str) -> str:
+        """Return the VLM's structured reply as one lossless string.
+
+        The JSON plan must not pass through the speech sentence splitter: it
+        cuts at '.', and re-joining the pieces with spaces turns a legal
+        ``"tempo": 72.5`` into the invalid ``72. 5``. Prefer the raw-chunk path;
+        for clients that only expose the sentence stream, re-join the pieces
+        with no separator, which restores the original text.
+        """
+        interact_raw = getattr(self.conversation, "interact_raw", None)
+        if callable(interact_raw):
+            return interact_raw(user_input=prompt, user_image=None, use_history=False)
+
+        response_stream = self.conversation.interact(user_input=prompt, user_image=None, use_history=False)
+        pieces = []
+        for sentence in response_stream:
+            if sentence == "END":
+                break
+            pieces.append(sentence)
+        return "".join(pieces)
+
     def perform_music(
         self,
         midi_notes: List[int],
         image_path: Optional[str] = None,
         tempo_bpm: float = 120.0,
+        frame_provider: Optional[Callable[[], np.ndarray]] = None,
     ):
-        """Perform a note sequence with deterministic tempo pacing, register arm routing, and GMP inference."""
+        """Perform a note sequence with deterministic tempo pacing, register arm routing, and GMP inference.
+
+        The policy is evaluated once per note. By default this released demo
+        reuses ONE image for the whole phrase (``image_path`` as ``.npy``, or a
+        zero-filled placeholder when no image is supplied). Pass
+        ``frame_provider`` (a callable returning the current HxWx3 RGB array,
+        e.g. a camera grab) to feed a fresh observation before every note.
+        """
         if image_path is None:
             image = np.zeros((384, 384, 3), dtype=np.float32)
         else:
@@ -927,6 +956,8 @@ User command: {user_command}
         for idx, (note, arm) in enumerate(zip(midi_notes, arms)):
             t_start = time.perf_counter()
             print(f"Playing note {idx + 1}/{len(midi_notes)}: MIDI {note} [{arm} arm]")
+            if frame_provider is not None:
+                image = frame_provider()
             joint_angles = self.gmp_policy.predict_action(image, note, arm=arm)
             self.robot.execute_note(joint_angles, arm=arm)
             remaining = max(0.0, step_delay - (time.perf_counter() - t_start))
@@ -950,12 +981,7 @@ User command: {user_command}
                 available_notes=self.planner.available_notes,
             )
 
-            response_stream = self.conversation.interact(user_input=prompt, user_image=None, use_history=False)
-            full_response = ""
-            for sentence in response_stream:
-                if sentence == "END":
-                    break
-                full_response += sentence + " "
+            full_response = self._collect_plan_response(prompt)
 
             print(f"VLM Response: {full_response}")
             generated_notes, planned_tempo = self.extract_plan_from_response(full_response)
