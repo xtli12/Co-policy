@@ -939,11 +939,13 @@ User command: {user_command}
     ):
         """Perform a note sequence with deterministic tempo pacing, register arm routing, and GMP inference.
 
-        The policy is evaluated once per note. By default this released demo
-        reuses ONE image for the whole phrase (``image_path`` as ``.npy``, or a
-        zero-filled placeholder when no image is supplied). Pass
-        ``frame_provider`` (a callable returning the current HxWx3 RGB array,
-        e.g. a camera grab) to feed a fresh observation before every note.
+        The policy is evaluated once per note. The paper's real-robot
+        experiments read the latest egocentric camera frame before each strike;
+        to do the same here, pass ``frame_provider`` (a callable returning the
+        current HxWx3 RGB array, e.g. a camera grab). Without it, this released
+        demo reuses ONE image for the whole phrase (``image_path`` as ``.npy``,
+        or a zero-filled placeholder when no image is supplied), which is meant
+        for offline dry runs without a camera.
         """
         if image_path is None:
             image = np.zeros((384, 384, 3), dtype=np.float32)
@@ -964,8 +966,18 @@ User command: {user_command}
             if remaining > 0.0:
                 time.sleep(remaining)
 
-    def process_music_creation(self, user_input: str, audio_data: Optional[np.ndarray] = None) -> str:
-        """Run semantic grounding, constrained planning, and robotic execution."""
+    def process_music_creation(
+        self,
+        user_input: str,
+        audio_data: Optional[np.ndarray] = None,
+        frame_provider: Optional[Callable[[], np.ndarray]] = None,
+    ) -> str:
+        """Run semantic grounding, constrained planning, and robotic execution.
+
+        ``frame_provider`` is forwarded to ``perform_music``: pass a callable
+        returning the current camera frame to observe the scene before every
+        note; leave it ``None`` for the offline dry-run default.
+        """
         try:
             current_notes = self.note_extractor.extract_notes(audio_data) if audio_data is not None else []
             if self.use_anchors and self.top_m > 0:
@@ -991,7 +1003,7 @@ User command: {user_command}
                 return "Could not generate valid playable notes from VLM response."
 
             print(f"Playable MIDI notes ({planned_tempo:.1f} BPM): {midi_notes}")
-            self.perform_music(midi_notes, tempo_bpm=planned_tempo)
+            self.perform_music(midi_notes, tempo_bpm=planned_tempo, frame_provider=frame_provider)
             return (
                 f"Created and performed a constrained co-creative response at {planned_tempo:.1f} BPM "
                 f"with {len(midi_notes)} notes: {midi_notes}"
