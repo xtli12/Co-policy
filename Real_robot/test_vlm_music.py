@@ -42,12 +42,11 @@ Output JSON with fields: intent, style, tempo, human_seed, robot_role, available
         
         print(f"\nFull Response: {full_response}")
         
-        # Extract MIDI notes from JSON or fallback text
-        import re
-        numbers = re.findall(r'\d+', full_response)
-        midi_notes = [int(n) for n in numbers if 20 <= int(n) <= 108]
+        # Extract MIDI notes and tempo safely from the JSON 'robot_notes' field only
+        from music_creation import parse_vlm_music_plan
+        midi_notes, tempo_bpm = parse_vlm_music_plan(full_response)
         
-        print(f"Extracted MIDI notes: {midi_notes}")
+        print(f"Extracted MIDI notes ({tempo_bpm:.1f} BPM): {midi_notes}")
         
         return midi_notes
         

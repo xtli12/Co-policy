@@ -1,4 +1,8 @@
 # Sanitized configuration template for Co-policy real-robot experiments.
+# Note: The original workstation configs.yaml was excluded from the initial Git
+# commit (a91c125) to avoid exposing live API keys; this sanitized template and
+# explicit temperature forwarding in handler_api.py were added during manuscript
+# revision to document the recorded qwen-vl-plus (temperature=0.5) setup.
 # Copy to speech_recognition_v2/configs.yaml and fill in your API credentials.
 qwen:
   # Hosted Alibaba Cloud DashScope MultiModalConversation endpoint (frozen weights; no SFT/LoRA)

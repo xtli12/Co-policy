@@ -18,7 +18,7 @@ pip install -r requirements_music.txt
 
 Expected local resources:
 
-- `speech_recognition_v2/configs.yaml`: Qwen/DashScope and Baidu Speech API configuration (copy from the sanitized template `speech_recognition_v2/configs.example.yaml`, which specifies `model_name: "qwen-vl-plus"` and `temperature: 0.5` on Alibaba Cloud DashScope's hosted `MultiModalConversation` cloud endpoint—confirming frozen weights without local SFT/LoRA).
+- `speech_recognition_v2/configs.yaml`: Qwen/DashScope and Baidu Speech API configuration (kept local during the original experiments to protect live API keys; copy from the sanitized template `speech_recognition_v2/configs.example.yaml`, added during manuscript revision alongside explicit `temperature` forwarding in `handler_api.py` to document our recorded `qwen-vl-plus` / `temperature: 0.5` configuration on Alibaba Cloud DashScope's hosted `MultiModalConversation` cloud endpoint).
 - `models/`: trained GMP checkpoints, or legacy GSA-compatible 6D checkpoints.
 - `Robotic_Arm/`: Realman robotic arm SDK or interface package.
 
@@ -48,8 +48,8 @@ python test_vlm_music.py
 2. `MusicNoteExtractor` converts audio into high-level note events after onset/pitch filtering. It is not a full acoustic source-separation system for servo noise or chime reverberation.
 3. `SemanticAnchorDB` retrieves the Top-$M$ ($M=3$) style and playability anchors via cosine similarity (`retrieve_top_k`) from a JSON-L anchor bank (or falls back to the 4-mood lightweight preset `semantic_anchors.json` for standalone demos). Setting `use_anchors=False` or `top_m=0` bypasses retrieval completely (`[]`) to reproduce the unanchored `Qwen-VL` baseline.
 4. Frozen Qwen-VL receives the structured prompt (injecting only retrieved style descriptors, technical annotations, and playability tags in A-Qwen mode—never `reference_notes`) and returns a strict JSON co-creation plan (`intent`, `style`, `tempo`, `human_seed`, `robot_role`, `available_notes`, `robot_notes`).
-5. `ConstrainedMusicPlanner` projects generated notes onto reachable/playable C4-B4 chime notes without falling back to copying the human seed on empty outputs.
-6. `GaussianMixtureVisuomotorPolicy` maps the target note and visual observation to a six-DoF robot action in a single forward pass, paced by the JSON plan's `tempo` field (`60 / tempo` seconds per strike).
+5. `ConstrainedMusicPlanner` projects generated `robot_notes` onto reachable/playable C4-B4 chime notes without falling back to copying the human seed on empty outputs, and performs deterministic post-processing: beat pacing (`60 / tempo` seconds per strike) and register-based bimanual arm routing (`C4-E4` [MIDI 60-64] to the left arm; `F4-B4` [MIDI 65-71] to the right arm).
+6. `GaussianMixtureVisuomotorPolicy` maps each target note and visual observation to a six-DoF robot action in a single forward pass, while the arm controller executes the compliant strike trajectory without requiring per-note duration, velocity, or hand fields inside the 7-field VLM JSON.
 7. `RoboticMusicPerformer` executes the strike and returns to the nominal posture.
 
 ## Notes on Paper Alignment
