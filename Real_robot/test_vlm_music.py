@@ -25,20 +25,13 @@ Output JSON with fields: intent, style, tempo, human_seed, robot_role, available
     
     try:
         # Call Qwen API
-        response_stream = conversation.interact(
+        # Structured output: concatenate raw chunks losslessly (no sentence splitting),
+        # so decimals such as "tempo": 72.5 survive intact.
+        full_response = conversation.interact_raw(
             user_input=prompt,
             user_image=None,
             use_history=False
         )
-        
-        # Collect response
-        full_response = ""
-        print("\nVLM Response Stream:")
-        for sentence in response_stream:
-            if sentence == "END":
-                break
-            print(f"  {sentence}")
-            full_response += sentence + " "
         
         print(f"\nFull Response: {full_response}")
         
