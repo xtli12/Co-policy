@@ -38,23 +38,24 @@ _SCHEMA_KEY_PATTERN = re.compile(
 
 
 def _parse_note_token(token: object) -> Optional[int]:
-    """Parse a single MIDI note token (int, numeric str, 'Note64', or pitch like 'C4')."""
+    """Parse a single MIDI note token (strict int, integer str, 'Note64', or pitch like 'C4').
+
+    Non-integer floats/decimals (e.g., 72.5) are strictly rejected so continuous
+    values such as tempo, durations, or frequencies are never rounded into MIDI pitches.
+    """
     if isinstance(token, bool) or token is None:
         return None
     if isinstance(token, (int, np.integer)):
         val = int(token)
         return val if 20 <= val <= 108 else None
     if isinstance(token, (float, np.floating)):
-        if math.isfinite(float(token)):
-            val = int(round(float(token)))
-            return val if 20 <= val <= 108 else None
         return None
 
     text = str(token).strip().strip("\"'")
     if not text:
         return None
-    if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
-        val = int(round(float(text)))
+    if re.fullmatch(r"-?\d+", text):
+        val = int(text)
         return val if 20 <= val <= 108 else None
 
     m_note = re.fullmatch(r"(?:note|midi)\s*[:#_-]?\s*(\d{2,3})", text, flags=re.IGNORECASE)
@@ -122,22 +123,12 @@ def parse_vlm_music_plan(response: str, default_tempo: float = 120.0) -> Tuple[L
         if ch != "{":
             continue
         snippet = cleaned[idx:]
-        parsed_obj = None
         try:
             obj, _ = decoder.raw_decode(snippet)
             if isinstance(obj, dict):
-                parsed_obj = obj
+                candidates.append(obj)
         except json.JSONDecodeError:
-            # Retry after stripping trailing commas before ']' or '}'
-            repaired = re.sub(r",\s*([\]}])", r"\1", snippet)
-            try:
-                obj, _ = decoder.raw_decode(repaired)
-                if isinstance(obj, dict):
-                    parsed_obj = obj
-            except json.JSONDecodeError:
-                parsed_obj = None
-        if parsed_obj is not None:
-            candidates.append(parsed_obj)
+            continue
 
     if candidates:
         # Prefer a decoded JSON dict explicitly containing 'robot_notes', else any schema dict.
@@ -160,18 +151,8 @@ def parse_vlm_music_plan(response: str, default_tempo: float = 120.0) -> Tuple[L
             return [], tempo_bpm
         return _parse_note_sequence(chosen.get("robot_notes")), tempo_bpm
 
-    # Targeted fallback for truncated/partial JSON: read ONLY explicit 'tempo' and 'robot_notes' slices.
-    m_tempo = re.search(r'"tempo"\s*:\s*([0-9]+(?:\.[0-9]+)?)', cleaned, flags=re.IGNORECASE)
-    if m_tempo:
-        tempo_bpm = _clamp_tempo(m_tempo.group(1), default_tempo)
-
-    m_notes = re.search(r'"robot_notes"\s*:\s*\[([^\]]*)', cleaned, flags=re.IGNORECASE)
-    if m_notes:
-        slice_txt = m_notes.group(1)
-        return _parse_note_sequence(slice_txt), tempo_bpm
-
-    # If response looks like a JSON/schema payload without 'robot_notes', do NOT scrape other fields.
-    if "{" in cleaned or _SCHEMA_KEY_PATTERN.search(cleaned):
+    # Reject any truncated, malformed, or incomplete JSON payload rather than executing partial notes.
+    if any(sym in cleaned for sym in ("{", "}", "[", "]")) or _SCHEMA_KEY_PATTERN.search(cleaned):
         return [], tempo_bpm
 
     # Legacy plain-text note list (no JSON structure or schema keys): e.g., "Note60 | Note64 | Note67"
@@ -689,8 +670,19 @@ class GaussianMixtureVisuomotorPolicy:
 
         raise RuntimeError(f"Checkpoint {model_path} does not match GMP or legacy GSA output dimensions")
 
-    def predict_action(self, image: np.ndarray, note: int, selection: str = "expectation") -> List[float]:
-        """Predict one executable six-DoF action in a single forward pass."""
+    def predict_action(
+        self,
+        image: np.ndarray,
+        note: int,
+        selection: str = "expectation",
+        arm: Optional[str] = None,
+    ) -> List[float]:
+        """Predict one executable six-DoF action in a single forward pass.
+
+        When ``arm`` overrides the note's nominal register arm (``left`` for
+        C4-E4 <= 64, ``right`` for F4-B4 >= 65), applies bilateral mirroring
+        across the symmetric dual-arm mounting plane (joints J1, J4, J6).
+        """
         model, kind = self.load_model(note)
         image_tensor = self._preprocess_image(image)
 
@@ -698,8 +690,23 @@ class GaussianMixtureVisuomotorPolicy:
             output = model(image_tensor).view(-1)
 
         if kind == "mixture_density":
-            return self._decode_mixture(output, selection=selection)
-        return output[: self.action_dim].detach().cpu().numpy().astype(float).tolist()
+            action = self._decode_mixture(output, selection=selection)
+        else:
+            action = output[: self.action_dim].detach().cpu().numpy().astype(float).tolist()
+
+        if arm is not None:
+            arm_key = str(arm).strip().lower()
+            nominal_arm = "left" if int(note) <= 64 else "right"
+            if arm_key in ("left", "right") and arm_key != nominal_arm and len(action) >= 6:
+                action = [
+                    -action[0],
+                    action[1],
+                    action[2],
+                    -action[3],
+                    action[4],
+                    -action[5],
+                ] + action[6:]
+        return action
 
     def _preprocess_image(self, image: np.ndarray) -> torch.Tensor:
         if image.shape != (384, 384, 3):
@@ -731,31 +738,72 @@ GSAMusicModel = GaussianMixtureVisuomotorPolicy
 
 
 class RoboticMusicPerformer:
-    """Robotic arm controller for chime performance."""
+    """Dual-arm Realman RM-65 controller dispatcher for chime performance."""
 
-    def __init__(self, robot_ip: str = "192.168.1.19", robot_port: int = 8080, dry_run: bool = False):
+    def __init__(
+        self,
+        robot_ip: str = "192.168.1.19",
+        robot_port: int = 8080,
+        dry_run: bool = False,
+        left_robot_ip: str = "192.168.1.18",
+        right_robot_ip: Optional[str] = None,
+    ):
+        self.robot_port = int(robot_port)
+        self.controller_ips: Dict[str, str] = {
+            "left": str(left_robot_ip),
+            "right": str(right_robot_ip or robot_ip),
+        }
         self.dry_run = dry_run or RoboticArm is None
+        self.command_log: List[Dict[str, object]] = []
+        self.arms: Dict[str, object] = {"left": None, "right": None}
+        self.handles: Dict[str, object] = {"left": None, "right": None}
         if self.dry_run:
             self.arm = None
             self.handle = None
-            print("Robot SDK not available; running in dry-run mode.")
+            print("Robot SDK not available; running in dual-arm dry-run mode.")
             return
-        self.arm = RoboticArm(rm_thread_mode_e.RM_TRIPLE_MODE_E)
-        self.handle = self.arm.rm_create_robot_arm(robot_ip, robot_port)
-        self.arm.rm_set_arm_max_line_speed(100)
-        self.arm.rm_set_arm_max_line_acc(100)
-        print(f"Robot connected with handle ID: {self.handle.id}")
+        for side, ip in self.controller_ips.items():
+            arm_iface = RoboticArm(rm_thread_mode_e.RM_TRIPLE_MODE_E)
+            handle = arm_iface.rm_create_robot_arm(ip, self.robot_port)
+            arm_iface.rm_set_arm_max_line_speed(100)
+            arm_iface.rm_set_arm_max_line_acc(100)
+            self.arms[side] = arm_iface
+            self.handles[side] = handle
+            print(f"Connected {side} arm ({ip}) with handle ID: {handle.id}")
+        self.arm = self.arms["right"]
+        self.handle = self.handles["right"]
 
-    def execute_note(self, joint_angles: List[float]):
-        """Execute a single note by moving to position and striking."""
+    def execute_note(self, joint_angles: List[float], arm: str = "right"):
+        """Dispatch a single chime strike to the selected left or right RM-65 controller."""
+        arm_key = str(arm).strip().lower()
+        if arm_key not in self.controller_ips:
+            raise ValueError(f"Unsupported arm '{arm}'; expected 'left' or 'right'.")
+
+        approach = [float(a) for a in joint_angles]
+        strike = approach.copy()
+        if strike:
+            # Opposite wrist strike signs for bilaterally mounted left/right mallets
+            strike[-1] += 7.0 if arm_key == "left" else -7.0
+
+        record = {
+            "arm": arm_key,
+            "controller_ip": self.controller_ips[arm_key],
+            "approach_angles": approach,
+            "strike_angles": strike,
+        }
+        self.command_log.append(record)
+
         if self.dry_run:
-            print(f"[dry-run] execute joint command: {joint_angles}")
+            print(
+                f"[dry-run] dispatch {arm_key} arm ({record['controller_ip']}): "
+                f"approach={approach} -> strike={strike}"
+            )
             return
-        self.arm.rm_movej(joint_angles, 100, 50, 1, 0)
-        strike_angles = joint_angles.copy()
-        strike_angles[-1] -= 7
-        self.arm.rm_movej(strike_angles, 100, 50, 1, 0)
-        self.arm.rm_movej(joint_angles, 100, 1, 0, 0)
+
+        target_arm = self.arms[arm_key]
+        target_arm.rm_movej(approach, 100, 50, 1, 0)
+        target_arm.rm_movej(strike, 100, 50, 1, 0)
+        target_arm.rm_movej(approach, 100, 1, 0, 0)
 
 
 class VLMMusicCreator:
@@ -877,10 +925,13 @@ User command: {user_command}
         arms = self.planner.assign_arms(midi_notes)
         print(f"Performing {len(midi_notes)} notes at {tempo_bpm:.1f} BPM (step interval {step_delay:.3f}s)...")
         for idx, (note, arm) in enumerate(zip(midi_notes, arms)):
+            t_start = time.perf_counter()
             print(f"Playing note {idx + 1}/{len(midi_notes)}: MIDI {note} [{arm} arm]")
-            joint_angles = self.gmp_policy.predict_action(image, note)
-            self.robot.execute_note(joint_angles)
-            time.sleep(step_delay)
+            joint_angles = self.gmp_policy.predict_action(image, note, arm=arm)
+            self.robot.execute_note(joint_angles, arm=arm)
+            remaining = max(0.0, step_delay - (time.perf_counter() - t_start))
+            if remaining > 0.0:
+                time.sleep(remaining)
 
     def process_music_creation(self, user_input: str, audio_data: Optional[np.ndarray] = None) -> str:
         """Run semantic grounding, constrained planning, and robotic execution."""

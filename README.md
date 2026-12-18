@@ -1,4 +1,4 @@
-# Co-policy: Responsive Human-Robot Co-Creation for Musical Performances
+# Co-policy for Responsive Human-Robot Co-Creation in Musical Performances
 
 Co-policy is a modular embodied AI framework for human-robot musical co-creation. The project pairs semantic intent grounding, constrained musical variation, and low-latency visuomotor execution so that a robot can transform an incomplete human musical seed into a complementary, physically executable response.
 
@@ -74,10 +74,10 @@ The real-robot pipeline extracts high-level note events from audio. It does not 
 ## Citation
 
 ```bibtex
-@article{copolicy2026,
-  title={Co-policy: Responsive Human-Robot Co-Creation for Musical Performances},
-  author={Li, Xuetao and Huang, Wenke and Ye, Mang and Liu, Zijian and Xuan, Jifeng and Li, Miao},
-  journal={npj Artificial Intelligence},
+@article{li2026copolicy,
+  title={Co-policy for responsive human-robot co-creation in musical performances},
+  author={Li, Xuetao and Liu, Sheng and Li, Miao},
+  journal={Science China Information Sciences},
   year={2026}
 }
 ```
