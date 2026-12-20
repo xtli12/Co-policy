@@ -1416,7 +1416,7 @@ footer p {
   fill: #a03030;
 }
 
-/* The replay baseline is handed its notes, so it never consults the camera. */
+/* The replay illustration is handed its notes, so it never consults the bell state. */
 [data-bells].is-idle {
   opacity: 0.32;
 }
