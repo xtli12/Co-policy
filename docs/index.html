@@ -257,13 +257,15 @@
               A playback robot hands back the notes it was given. The point of anchoring the
               planner before inference is that the robot instead returns something the human did
               not play, while still only reaching for bells it can actually strike. Switch the two
-              modes below to compare them on the case worked through in the paper.
+              modes below to compare them on the case worked through in the paper. The replay mode
+              is an illustration of playback, not the unanchored Qwen-VL condition of the
+              paper&rsquo;s Table 1, which also generates a response.
             </p>
           </div>
 
           <div class="anchor-versus" role="radiogroup" aria-label="Planning mode">
             <button type="button" class="anchor-mode" role="radio" data-mode="replay" aria-checked="false" tabindex="-1">
-              <span class="anchor-mode-name">Replay baseline</span>
+              <span class="anchor-mode-name">Replay illustration</span>
               <span class="anchor-mode-sub">executes what it was told</span>
             </button>
             <button type="button" class="anchor-mode" role="radio" data-mode="anchored" aria-checked="true" tabindex="0">
@@ -456,11 +458,12 @@
               Retained average scores for the deployed GMP policy, blinded and randomized, with no
               trimming of high-variance artistic ratings. The two responses above are the ones
               printed in the paper&rsquo;s prompt figure, and the unavailable F is that
-              figure&rsquo;s illustrative instrument state: a bell counts as unavailable when it is
-              unreachable, visually blocked, or still ringing. The released planner does not derive
-              that state, it snaps generated notes to a fixed playable set of all seven chime
-              notes, so treat the bell row as the constraint the anchored planner is asked to
-              respect rather than as output of a shipped detector.
+              figure&rsquo;s illustrative instrument state. In the paper&rsquo;s experiments, bell
+              availability was annotated by hand before each session and written into the prompt;
+              occlusion and residual ringing were not detected online. The released planner does
+              not derive that state either: it snaps generated notes to a fixed playable set of all
+              seven chime notes, so treat the bell row as the constraint the anchored planner is
+              asked to respect rather than as output of a shipped detector.
             </p>
           </div>
 

@@ -685,12 +685,12 @@
   var SEED_NOTES = "Note60 | Note64 | Note67";
 
   /* Both responses are the two printed in the paper's prompt figure for the same
-   * joyful anchor, motif, and observed instrument state. Nothing here is inferred
+   * joyful anchor, motif, and annotated instrument state. Nothing here is inferred
    * for other moods, because the paper works through this one case only. */
   var MODES = {
     replay: {
       laneSub: "repeats",
-      /* A playback robot is handed the notes, so the observed instrument state
+      /* A playback robot is handed the notes, so the annotated instrument state
          never enters the decision. The bell row dims to say so. */
       bellsIdle: true,
       bellsSub: "state ignored",
