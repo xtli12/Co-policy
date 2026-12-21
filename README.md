@@ -38,11 +38,12 @@ The current code preserves backward compatibility with earlier 6D GSA checkpoint
 ```bash
 cd Real_robot
 pip install -r requirements_music.txt
-python co_policy_main.py               # offline dry run: commands are logged, no robot is contacted
+python co_policy_main.py --check       # reports what this machine can run; opens no microphone, camera, network connection, or robot
+python co_policy_main.py               # dry run: commands are logged, no robot or camera is contacted
 python co_policy_main.py --live-robot  # real robot: needs the SDK, a checkpoint per planned note, and a camera
 ```
 
-The loop is offline by default. With `--live-robot`, a phrase is dispatched only when every planned note has a trained checkpoint in `models/` and the camera returns a valid frame before each strike; no checkpoints are shipped in this repository. See `Real_robot/README_Music.md` for the full rules.
+The loop is a dry run by default: no robot or camera is contacted, but speech recognition, speech synthesis, and the planner are cloud services, so the loop needs the configuration file, network access, a microphone, and a speaker. The test scripts listed in `Real_robot/README_Music.md` are fully offline. With `--live-robot`, a phrase is dispatched only when every planned note has a trained checkpoint in `models/` and the camera returns a valid frame before each strike; no checkpoints are shipped in this repository. See `Real_robot/README_Music.md` for the full rules.
 
 Useful files:
 
