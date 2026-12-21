@@ -1,7 +1,8 @@
 # Legacy CIFAR-10 training example for the GSA backbone, kept for reference.
-# It imports two modules that are not part of this repository (GuesNet, utils_swin) and resizes the
-# images to 32 pixels; the commented transform inside main() is the 224-pixel variant. It is not the
-# script behind the CIFAR-10 comparison in the paper's supplementary material.
+# It imports two modules that are not part of this repository (GuesNet, utils_swin), so it does not
+# run as committed. The active transform resizes the images to 32 pixels; the commented transform
+# inside main() is the 224-pixel variant, the input size stated for the CIFAR-10 comparison in the
+# paper's supplementary material.
 import argparse
 import torch.optim as optim
 import torch.backends.cudnn as cudnn
