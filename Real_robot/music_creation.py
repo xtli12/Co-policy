@@ -777,6 +777,14 @@ class RoboticMusicPerformer:
     Dry run is the default: commands are only recorded in ``command_log``.
     The arm controllers are contacted only when ``dry_run=False`` is passed
     explicitly and the Realman SDK is importable.
+
+    With a live robot the return code of every motion command is checked
+    (``rm_movej`` returns 0 on success). Any other value raises
+    ``StrikeDispatchError``, and the performer then refuses all further strikes
+    until it is re-created, because segments queued with ``connect=1`` may still
+    be pending in the controller. The commands are non-blocking: a zero code
+    means that the controller accepted the command, not that the mallet reached
+    the bell.
     """
 
     def __init__(
@@ -794,6 +802,7 @@ class RoboticMusicPerformer:
         }
         self.dry_run = bool(dry_run) or RoboticArm is None
         self.command_log: List[Dict[str, object]] = []
+        self.fault: Optional[str] = None
         self.arms: Dict[str, object] = {"left": None, "right": None}
         self.handles: Dict[str, object] = {"left": None, "right": None}
         if self.dry_run:
@@ -827,6 +836,12 @@ class RoboticMusicPerformer:
             # Opposite wrist strike signs for bilaterally mounted left/right mallets
             strike[-1] += 7.0 if arm_key == "left" else -7.0
 
+        if self.fault is not None:
+            raise StrikeDispatchError(
+                f"dispatch is disabled after an earlier controller error ({self.fault}); "
+                "check the arm, clear its trajectory queue, and re-create the performer"
+            )
+
         record = {
             "arm": arm_key,
             "controller_ip": self.controller_ips[arm_key],
@@ -843,9 +858,27 @@ class RoboticMusicPerformer:
             return
 
         target_arm = self.arms[arm_key]
-        target_arm.rm_movej(approach, 100, 50, 1, 0)
-        target_arm.rm_movej(strike, 100, 50, 1, 0)
-        target_arm.rm_movej(approach, 100, 1, 0, 0)
+        # (joint target, velocity %, blend radius %, connect, block): the first two segments are
+        # queued (connect=1) and the third starts the motion; all three calls are non-blocking.
+        segments = (
+            ("approach", approach, (100, 50, 1, 0)),
+            ("strike", strike, (100, 50, 1, 0)),
+            ("return", approach, (100, 1, 0, 0)),
+        )
+        codes: List[object] = []
+        record["return_codes"] = codes
+        for name, joints, args in segments:
+            code = target_arm.rm_movej(joints, *args)
+            codes.append(code)
+            if isinstance(code, bool) or code != 0:
+                self.fault = f"{arm_key} arm rm_movej ({name}) returned {code!r}"
+                raise StrikeDispatchError(
+                    f"{self.fault}; the phrase is stopped and no later strike is sent"
+                )
+
+
+class StrikeDispatchError(RuntimeError):
+    """Raised when an arm controller does not accept a motion command."""
 
 
 class LiveDispatchRefused(RuntimeError):
@@ -853,12 +886,15 @@ class LiveDispatchRefused(RuntimeError):
 
 
 def _is_valid_live_frame(frame: object) -> bool:
-    """A usable camera frame: an H x W x 3 array of finite values that is not one flat colour."""
+    """A usable camera frame: an H x W x 3 array of finite values whose pixels are not all one colour."""
     if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
         return False
     if not np.isfinite(frame).all():
         return False
-    return float(frame.max()) > float(frame.min())
+    # Spatial variation in at least one channel. The global maximum and minimum are not enough:
+    # a solid colour such as [255, 0, 0] differs between channels but not between pixels.
+    pixels = frame.reshape(-1, 3)
+    return bool((pixels.max(axis=0) > pixels.min(axis=0)).any())
 
 
 class VLMMusicCreator:
@@ -866,7 +902,7 @@ class VLMMusicCreator:
 
     The robot is in dry-run mode unless ``dry_run_robot=False`` is passed. In
     dry-run mode a missing checkpoint is replaced by an untrained network, so
-    the pipeline can be exercised offline. With a live robot, ``perform_music``
+    the pipeline can be exercised without a robot. With a live robot, ``perform_music``
     refuses to dispatch unless every planned note has a trained checkpoint and
     a ``frame_provider`` returns a valid camera frame before each strike.
     """
@@ -1016,7 +1052,10 @@ User command: {user_command}
         With a live robot (``self.robot.dry_run`` is not True) the phrase is
         refused with ``LiveDispatchRefused`` before any strike unless
         ``frame_provider`` is given and every planned note has a trained
-        checkpoint, and it stops at the first frame that is not a valid image.
+        checkpoint, and it stops at the first frame that is not a valid image
+        (a failed grab, a wrong shape, non-finite values, or a single solid
+        colour). A motion command that the controller does not accept raises
+        ``StrikeDispatchError`` and likewise ends the phrase.
         """
         live = getattr(self.robot, "dry_run", False) is not True
         if live:

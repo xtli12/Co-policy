@@ -13,6 +13,10 @@ einops>=0.6.0
 pyaudio>=0.2.11
 wave>=0.0.2
 
+# Speech loop: cloud recognition/synthesis requests and audio playback (handler_speech.py)
+requests
+pygame
+
 # Robotic control (assuming you have this installed)
 # rm_robot_interface (your custom module)
 # Install the Realman/Robotic_Arm SDK separately according to your robot vendor setup

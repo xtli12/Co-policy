@@ -3,19 +3,45 @@ import queue
 import time
 import os
 
-from prompts import *
 from handler_api import QwenVLConversation
 from handler_speech import SpeechHandler
-from handler_camera import CameraHandler
-from gss_framework import initialize_gss_framework, process_gss_instruction
+
+# This handler belongs to a general assistant. Two of its modules are not part of this
+# repository: `prompts` (MAIN_PROMPT, MEMORYS) and `gss_framework` (grasp-skill selection).
+# They are optional here, so that importing this file never blocks the music pipeline.
+try:
+    from prompts import *  # noqa: F401,F403
+    _PROMPTS_ERROR = None
+except ImportError as exc:
+    MAIN_PROMPT = None
+    MEMORYS = None
+    _PROMPTS_ERROR = exc
+
+try:
+    from gss_framework import initialize_gss_framework, process_gss_instruction
+except ImportError:
+    initialize_gss_framework = None
+    process_gss_instruction = None
 
 
 class ChatHandler:
-    def __init__(self):
-        self.conversation = QwenVLConversation()
-        self.speech_handler = SpeechHandler()
-        self.camera_handler = CameraHandler()
-        self.gss_framework = initialize_gss_framework()
+    """General-chat handler (optional; the music entry point builds it only on first use).
+
+    ``speech_handler`` and ``camera_handler`` can be shared with the caller. The
+    camera is opened on first use, not at construction.
+    """
+
+    def __init__(self, conversation=None, speech_handler=None, camera_handler=None):
+        if MAIN_PROMPT is None:
+            raise ImportError(
+                "The general-chat handler needs the optional `prompts` module (MAIN_PROMPT, MEMORYS), "
+                "which is not part of this repository. The music pipeline (co_policy_main.py, "
+                "music_creation.py) runs without it."
+            ) from _PROMPTS_ERROR
+        self.conversation = conversation if conversation is not None else QwenVLConversation()
+        self.speech_handler = speech_handler if speech_handler is not None else SpeechHandler()
+        self._camera_handler = camera_handler
+        self.gss_framework = initialize_gss_framework() if initialize_gss_framework is not None else None
 
         self.asset_dir = 'speech_recognition/assets/'
         self.END_AUDIO = 'di_end.mp3'
@@ -23,6 +49,14 @@ class ChatHandler:
 
         self.threshold = 0.5
         self.cur_response = ''
+
+    @property
+    def camera_handler(self):
+        """The shared camera if one was passed in; otherwise the default camera, opened on first use."""
+        if self._camera_handler is None:
+            from handler_camera import CameraHandler
+            self._camera_handler = CameraHandler()
+        return self._camera_handler
 
     def clean_format(self, res):
         extra_chars = ['side_grasp', 'lift_up', 'top_pinch', '()']
@@ -40,7 +74,7 @@ class ChatHandler:
             user_image = None
 
         # Process through GSS framework for skill selection
-        if user_image and self._is_manipulation_request(query):
+        if user_image and process_gss_instruction is not None and self._is_manipulation_request(query):
             gss_result = process_gss_instruction(user_image, query)
             skill_info = f"Selected skill: {gss_result['selected_skill']}, Shape: {gss_result['shape_info']}"
             user_input = MAIN_PROMPT.format(memorys=MEMORYS, questions=f"{query}\nGSS Analysis: {skill_info}")
