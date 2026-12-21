@@ -56,7 +56,7 @@ def test_music_creation_pipeline():
     
     try:
         # Initialize creator (without robot for testing)
-        creator = VLMMusicCreator()
+        creator = VLMMusicCreator(dry_run_robot=True)
         
         # Test music creation
         result = creator.process_music_creation("Create an energetic music piece")

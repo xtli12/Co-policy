@@ -1,3 +1,7 @@
+# Legacy CIFAR-10 training example for the GSA backbone, kept for reference.
+# It imports two modules that are not part of this repository (GuesNet, utils_swin) and resizes the
+# images to 32 pixels; the commented transform inside main() is the 224-pixel variant. It is not the
+# script behind the CIFAR-10 comparison in the paper's supplementary material.
 import argparse
 import torch.optim as optim
 import torch.backends.cudnn as cudnn
@@ -39,16 +43,15 @@ opt = parser.parse_args()
 
 
 def main():
-    def main():
-        if not os.path.exists(opt.outf):
-            os.makedirs(opt.outf)
-        loss_csv = open(os.path.join(opt.outf, 'loss.csv'), 'a+');
-        log_dir = os.path.join(opt.outf, 'train.log')
-        logger = initialize_logger(log_dir);
-        print('save_path is already')
+    if not os.path.exists(opt.outf):
+        os.makedirs(opt.outf)
+    loss_csv = open(os.path.join(opt.outf, 'loss.csv'), 'a+');
+    log_dir = os.path.join(opt.outf, 'train.log')
+    logger = initialize_logger(log_dir);
+    print('save_path is already')
 
-        torch.backends.cudnn.benchmark = True
-        shutil.copyfile(os.path.basename(__file__), opt.outf + os.path.basename(__file__))
+    torch.backends.cudnn.benchmark = True
+    shutil.copyfile(os.path.basename(__file__), opt.outf + os.path.basename(__file__))
 
     # transform = transforms.Compose([transforms.Resize(224),transforms.ToTensor(), transforms.Normalize(mean=(0.4914, 0.4822, 0.4465), std=(0.2023, 0.1994, 0.2010))])  
     transform = transforms.Compose([transforms.Resize(32), transforms.ToTensor(), transforms.Normalize(mean=(0.4914, 0.4822, 0.4465), std=(0.2023, 0.1994, 0.2010))])  
@@ -70,9 +73,7 @@ def main():
                             block_config=(6, 12, 24, 16),
                             num_init_features=64, bn_size=4, drop_rate=0)
 
-'''
-  re-implement of ConvNext, CoAtNet, EVA-02, and MaxViT
-'''
+    # Alternative backbones (re-implementations of ConvNeXt, CoAtNet, EVA-02, and MaxViT):
     # model = timm.create_model('convnext_xxlarge.clip_laion2b_soup_ft_in1k', pretrained=False, num_classes=10)
     # model = timm.create_model('coatnet_nano_rw_224.sw_in1k', pretrained=False, num_classes=10)
     # model = timm.create_model('eva_giant_patch14_224.clip_ft_in1k', pretrained=False, num_classes=10)

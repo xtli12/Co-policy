@@ -38,14 +38,17 @@ The current code preserves backward compatibility with earlier 6D GSA checkpoint
 ```bash
 cd Real_robot
 pip install -r requirements_music.txt
-python co_policy_main.py
+python co_policy_main.py               # offline dry run: commands are logged, no robot is contacted
+python co_policy_main.py --live-robot  # real robot: needs the SDK, a checkpoint per planned note, and a camera
 ```
+
+The loop is offline by default. With `--live-robot`, a phrase is dispatched only when every planned note has a trained checkpoint in `models/` and the camera returns a valid frame before each strike; no checkpoints are shipped in this repository. See `Real_robot/README_Music.md` for the full rules.
 
 Useful files:
 
 - `music_creation.py`: Top-3 cosine-similarity semantic anchor retrieval (`SemanticAnchorDB`), constrained planner, GMP action policy, and robot performer.
 - `semantic_anchors.json`: lightweight 4-mood default anchor preset for standalone offline demonstration (pass `anchor_db_path="semantic_anchors_200.jsonl"` to run Top-3 retrieval over a full 200-entry JSON-L anchor bank; see `semantic_anchors_schema_example.jsonl` for the JSON-L schema).
-- `co_policy_main.py`: interactive speech loop.
+- `co_policy_main.py`: interactive speech loop (dry run unless `--live-robot` is given).
 - `example_usage.py`: offline component demos.
 - `README_Music.md`: detailed real-robot usage notes.
 

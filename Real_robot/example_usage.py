@@ -65,7 +65,9 @@ def demo_gmp_prediction():
     
     print("\n=== GMP Policy Demo ===")
     
-    gmp = GaussianMixtureVisuomotorPolicy()
+    # Offline demo: without a checkpoint in models/, an untrained network stands in so that the
+    # forward pass can be shown. Its output is not a learned action and must not be sent to a robot.
+    gmp = GaussianMixtureVisuomotorPolicy(allow_untrained=True)
     
     # Create dummy image (384x384x3)
     dummy_image = np.random.rand(384, 384, 3)
@@ -73,9 +75,10 @@ def demo_gmp_prediction():
     # Test prediction for middle C (MIDI 60)
     try:
         joint_angles = gmp.predict_action(dummy_image, 60)
-        print(f"Predicted executable action for MIDI 60 (C4): {joint_angles}")
+        _, kind = gmp.load_model(60)
+        print(f"Predicted action for MIDI 60 (C4) [{kind} network]: {joint_angles}")
     except Exception as e:
-        print(f"GMP prediction error (expected without trained models): {e}")
+        print(f"GMP prediction error: {e}")
 
 if __name__ == "__main__":
     print("Co-policy Framework Example Usage")
