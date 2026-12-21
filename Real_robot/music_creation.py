@@ -617,12 +617,24 @@ class GaussianMixtureVisuomotorPolicy:
     The expected trained GMP head outputs [logits, means, log_scales] for K
     latent action modes. For backward compatibility with earlier checkpoints,
     6D deterministic GSA weights are accepted as a legacy fallback.
+
+    A missing checkpoint is an error by default. ``allow_untrained=True`` is
+    meant for offline dry runs only: it substitutes a randomly initialised
+    network so that the pipeline can be exercised without weights. Its
+    output is not a learned action and must never be sent to a robot.
     """
 
-    def __init__(self, model_dir: str = "models/", num_modes: int = 6, action_dim: int = 6):
+    def __init__(
+        self,
+        model_dir: str = "models/",
+        num_modes: int = 6,
+        action_dim: int = 6,
+        allow_untrained: bool = False,
+    ):
         self.model_dir = model_dir
         self.num_modes = num_modes
         self.action_dim = action_dim
+        self.allow_untrained = bool(allow_untrained)
         self.mdn_output_dim = num_modes * (1 + 2 * action_dim)
         self.models: Dict[object, Tuple[torch.nn.Module, str]] = {}
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -644,15 +656,37 @@ class GaussianMixtureVisuomotorPolicy:
             num_classes=num_classes,
         )
 
-    def load_model(self, note: int) -> Tuple[torch.nn.Module, str]:
-        if note in self.models:
-            return self.models[note]
+    def checkpoint_path(self, note: int) -> str:
+        """Path of the checkpoint that the target note selects."""
+        return os.path.join(self.model_dir, self.note_models.get(note, "default_model.pth"))
 
-        model_file = self.note_models.get(note, "default_model.pth")
-        model_path = os.path.join(self.model_dir, model_file)
-        if not os.path.exists(model_path):
+    def missing_checkpoints(self, notes: Sequence[int]) -> List[str]:
+        """Checkpoint files that the given notes need and that are not on disk."""
+        missing: List[str] = []
+        for note in notes:
+            path = self.checkpoint_path(int(note))
+            if not os.path.isfile(path) and path not in missing:
+                missing.append(path)
+        return missing
+
+    def load_model(self, note: int) -> Tuple[torch.nn.Module, str]:
+        model_path = self.checkpoint_path(note)
+        cached = self.models.get(note)
+        # A cached untrained placeholder is kept only while it is still permitted and no checkpoint exists.
+        if cached is not None and not (
+            cached[1] == "untrained" and (os.path.isfile(model_path) or not self.allow_untrained)
+        ):
+            return cached
+
+        if not os.path.isfile(model_path):
+            if not self.allow_untrained:
+                raise FileNotFoundError(
+                    f"No trained checkpoint for MIDI {note}: {model_path}. "
+                    "Refusing to act with an untrained network; pass allow_untrained=True "
+                    "only for offline dry runs."
+                )
             model = self._build_backbone(self.action_dim).to(self.device).eval()
-            self.models[note] = (model, "legacy_deterministic_untrained")
+            self.models[note] = (model, "untrained")
             return self.models[note]
 
         checkpoint = torch.load(model_path, map_location=self.device)
@@ -738,13 +772,18 @@ GSAMusicModel = GaussianMixtureVisuomotorPolicy
 
 
 class RoboticMusicPerformer:
-    """Dual-arm Realman RM-65 controller dispatcher for chime performance."""
+    """Dual-arm Realman RM-65 controller dispatcher for chime performance.
+
+    Dry run is the default: commands are only recorded in ``command_log``.
+    The arm controllers are contacted only when ``dry_run=False`` is passed
+    explicitly and the Realman SDK is importable.
+    """
 
     def __init__(
         self,
         robot_ip: str = "192.168.1.19",
         robot_port: int = 8080,
-        dry_run: bool = False,
+        dry_run: bool = True,
         left_robot_ip: str = "192.168.1.18",
         right_robot_ip: Optional[str] = None,
     ):
@@ -753,14 +792,17 @@ class RoboticMusicPerformer:
             "left": str(left_robot_ip),
             "right": str(right_robot_ip or robot_ip),
         }
-        self.dry_run = dry_run or RoboticArm is None
+        self.dry_run = bool(dry_run) or RoboticArm is None
         self.command_log: List[Dict[str, object]] = []
         self.arms: Dict[str, object] = {"left": None, "right": None}
         self.handles: Dict[str, object] = {"left": None, "right": None}
         if self.dry_run:
             self.arm = None
             self.handle = None
-            print("Robot SDK not available; running in dual-arm dry-run mode.")
+            if dry_run:
+                print("Dual-arm dry-run mode: strike commands are recorded, no robot is contacted.")
+            else:
+                print("Robot SDK not available; falling back to dual-arm dry-run mode.")
             return
         for side, ip in self.controller_ips.items():
             arm_iface = RoboticArm(rm_thread_mode_e.RM_TRIPLE_MODE_E)
@@ -806,15 +848,36 @@ class RoboticMusicPerformer:
         target_arm.rm_movej(approach, 100, 1, 0, 0)
 
 
+class LiveDispatchRefused(RuntimeError):
+    """Raised before a strike is sent when a live-robot precondition is not met."""
+
+
+def _is_valid_live_frame(frame: object) -> bool:
+    """A usable camera frame: an H x W x 3 array of finite values that is not one flat colour."""
+    if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
+        return False
+    if not np.isfinite(frame).all():
+        return False
+    return float(frame.max()) > float(frame.min())
+
+
 class VLMMusicCreator:
-    """Co-policy pipeline: semantic anchors, constrained planning, and GMP execution."""
+    """Co-policy pipeline: semantic anchors, constrained planning, and GMP execution.
+
+    The robot is in dry-run mode unless ``dry_run_robot=False`` is passed. In
+    dry-run mode a missing checkpoint is replaced by an untrained network, so
+    the pipeline can be exercised offline. With a live robot, ``perform_music``
+    refuses to dispatch unless every planned note has a trained checkpoint and
+    a ``frame_provider`` returns a valid camera frame before each strike.
+    """
 
     def __init__(
         self,
-        dry_run_robot: bool = False,
+        dry_run_robot: bool = True,
         anchor_db_path: Optional[str] = None,
         top_m: int = 3,
         use_anchors: bool = True,
+        model_dir: str = "models/",
     ):
         self.conversation = QwenVLConversation()
         self.speech_handler = SpeechHandler()
@@ -823,8 +886,11 @@ class VLMMusicCreator:
         self.top_m = max(0, int(top_m))
         self.use_anchors = bool(use_anchors) and (self.top_m > 0)
         self.planner = ConstrainedMusicPlanner()
-        self.gmp_policy = GaussianMixtureVisuomotorPolicy()
         self.robot = RoboticMusicPerformer(dry_run=dry_run_robot)
+        # Untrained placeholder networks are allowed only while no robot can move.
+        self.gmp_policy = GaussianMixtureVisuomotorPolicy(
+            model_dir=model_dir, allow_untrained=self.robot.dry_run
+        )
 
     def create_music_prompt(
         self,
@@ -946,7 +1012,26 @@ User command: {user_command}
         demo reuses ONE image for the whole phrase (``image_path`` as ``.npy``,
         or a zero-filled placeholder when no image is supplied), which is meant
         for offline dry runs without a camera.
+
+        With a live robot (``self.robot.dry_run`` is not True) the phrase is
+        refused with ``LiveDispatchRefused`` before any strike unless
+        ``frame_provider`` is given and every planned note has a trained
+        checkpoint, and it stops at the first frame that is not a valid image.
         """
+        live = getattr(self.robot, "dry_run", False) is not True
+        if live:
+            if frame_provider is None:
+                raise LiveDispatchRefused(
+                    "live robot dispatch needs frame_provider (a callable returning the current camera "
+                    "frame); a stored or placeholder image is accepted in dry-run mode only"
+                )
+            missing = self.gmp_policy.missing_checkpoints(midi_notes)
+            if missing:
+                raise LiveDispatchRefused(
+                    "live robot dispatch needs a trained checkpoint for every planned note; missing: "
+                    + ", ".join(missing)
+                )
+
         if image_path is None:
             image = np.zeros((384, 384, 3), dtype=np.float32)
         else:
@@ -960,6 +1045,11 @@ User command: {user_command}
             print(f"Playing note {idx + 1}/{len(midi_notes)}: MIDI {note} [{arm} arm]")
             if frame_provider is not None:
                 image = frame_provider()
+            if live and not _is_valid_live_frame(image):
+                raise LiveDispatchRefused(
+                    f"no valid camera frame before note {idx + 1}/{len(midi_notes)}; "
+                    "stopped without dispatching this or any later strike"
+                )
             joint_angles = self.gmp_policy.predict_action(image, note, arm=arm)
             self.robot.execute_note(joint_angles, arm=arm)
             remaining = max(0.0, step_delay - (time.perf_counter() - t_start))

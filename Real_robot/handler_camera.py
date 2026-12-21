@@ -30,6 +30,17 @@ class CameraHandler:
             print("Unable to capture image")
             return None
 
+    def read_frame(self):
+        """
+        Grab the current frame for the per-note policy without saving it.
+        :return: H x W x 3 RGB array, or None if the grab fails.
+        """
+        ret, frame = self.cap.read()
+        if not ret or frame is None:
+            print("Unable to capture image")
+            return None
+        return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
     def release(self):
         """Release camera resources."""
         self.cap.release()

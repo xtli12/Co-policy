@@ -40,6 +40,8 @@ class _Policy:
 
 
 class _Robot:
+    dry_run = True  # offline stub: the live-dispatch guards of perform_music do not apply
+
     def __init__(self):
         self.sent = {"left": 0, "right": 0}
 

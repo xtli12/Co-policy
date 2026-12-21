@@ -40,12 +40,13 @@
         "are laid out. It cannot resolve which individual bell is the target."
     },
     align: {
-      panels: { f1: "aligned", f2: "aligned" },
+      panels: { f1: "branch input" },
       copy:
-        "AWCA reweights channel responses so the two branches become comparable, then " +
-        "PSNL restores long-range compatibility inside the local stream. Without this " +
-        "alignment the two maps are not on a common footing, and averaging one into the " +
-        "other destroys both."
+        "AWCA reweights the channel responses of the local features, and PSNL adds " +
+        "long-range spatial context within each image quadrant. In the encoder this " +
+        "AWCA\u2013PSNL path is a parallel branch, not a step that precedes attention: its " +
+        "output multiplies the guided-attention output of step 5 element-wise, and the " +
+        "product is concatenated with pooled local features."
     },
     gsa: {
       panels: { f2: "queries Q", f1: "keys + values K, V", f3: "result" },
@@ -53,7 +54,8 @@
         "Guided self-attention is deliberately asymmetric: queries come from the global " +
         "branch while keys and values come from the local branch. Global context poses the " +
         "question of which bell is the target, and local evidence answers it. In vanilla " +
-        "self-attention all three come from one sequence, so the long-range terms dominate."
+        "self-attention all three come from one sequence, so the long-range terms dominate. " +
+        "The parallel AWCA\u2013PSNL branch of step 4 then scales this output element-wise."
     },
     f3: {
       panels: { f3: "" },
@@ -139,57 +141,63 @@
 
   /* Mixture components. The three action modes are the ones named in the paper's
    * Figure 5(a) caption; the weights and positions are schematic, exactly as in
-   * the published diagram, and are not measured per-component values. */
+   * the published diagram, and are not measured per-component values. The reported
+   * experiments used K = 6 components per bell-specific policy and executed the
+   * mixture expectation, which is therefore the default rule below. */
   var COMPONENTS = [
     { id: "m1", name: "Top-down strike", color: "#8f6fc0", weight: 0.53, x: 232, y: 250, rx: 50, ry: 40 },
     { id: "m2", name: "Side swing", color: "#d9534f", weight: 0.28, x: 104, y: 130, rx: 42, ry: 34 },
     { id: "m3", name: "Gentle tap", color: "#4c7e4d", weight: 0.19, x: 302, y: 118, rx: 40, ry: 32 }
   ];
 
-  var CANDIDATE = { x: 158, y: 178 }; // GSA-guided candidate, before mode selection
+  var CANDIDATE = { x: 158, y: 178 }; // GSA-guided candidate, before decoding
 
   var RULES = {
-    argmax: {
-      formula: "\u03c4* = \u03bc_k*,  k* = arg max_k \u03c0_k",
-      copy:
-        "Taking the most likely component keeps one committed motion. The executable " +
-        "action sits inside a mode, so it stays a motion the arm can actually perform."
-    },
     expectation: {
       formula: "\u03c4* = \u03a3_k \u03c0_k \u03bc_k",
       copy:
-        "Averaging the components lands between the modes, in a region no demonstration " +
-        "ever visited. This is the failure deterministic behaviour cloning cannot avoid, " +
-        "and it is why the modes are kept separate rather than regressed into one action."
+        "The mixture expectation weights every component mean by its mixture weight. It can " +
+        "fall between component means, and it approaches a component mean as that " +
+        "component's weight tends to one. This is the rule used in the reported experiments."
+    },
+    argmax: {
+      formula: "\u03c4* = \u03bc_k*,  k* = arg max_k \u03c0_k",
+      copy:
+        "The alternative rule of the paper's Eq. (10): take the mean of the highest-weight " +
+        "component, so the executed action coincides with one component mean. The reported " +
+        "experiments did not use this rule."
     }
   };
 
   var STEPS = [
     {
-      title: "Encode the observation",
-      formula: "h = GSA(O)",
+      title: "Select the bell, encode the frame",
+      formula: "n \u2190 target note;  h = GSA_\u03b8n(O)",
       copy:
-        "Guided self-attention turns the RGB frame into one feature vector. The action " +
-        "space below is still empty: no motion has been proposed yet."
+        "The target note first selects the weights of its bell: an encoder and a mixture " +
+        "head trained only on that bell's demonstrations. The selected encoder turns the " +
+        "pre-strike RGB frame, its only input, into one feature vector. The action space " +
+        "below is still empty: no motion has been proposed yet."
     },
     {
       title: "One forward pass",
-      formula: "{\u03c0_k, \u03bc_k, \u03a3_k} = f_\u03b8(h, N^r, c)",
+      formula: "{\u03c0_k, \u03bc_k, \u03a3_k} = f_\u03b8n(h)",
       copy:
-        "A single pass of the mixture-density head emits every component at once: a weight, " +
-        "a mean action segment, and a covariance. There is no denoising loop and no EM fit, " +
-        "which is what keeps execution at interactive speed."
+        "A single pass of the selected bell's mixture-density head emits every component at " +
+        "once: a weight, a mean action, and a diagonal covariance. The note plan and the bell " +
+        "annotation are not network inputs. There is no denoising loop and no EM fit, which " +
+        "is what keeps execution at interactive speed."
     },
     {
-      title: "Read the candidate modes",
-      formula: "\u03bc\u2081, \u03bc\u2082, \u03bc\u2083   (feasible action modes)",
+      title: "Read the component means",
+      formula: "\u03bc\u2081, \u03bc\u2082, \u03bc\u2083   (schematic; K = 6 in the experiments)",
       copy:
-        "Each mean is one complete way to reach the same target note over the whole action " +
-        "segment. The modes are alternatives, not joints: a top-down strike and a side swing " +
-        "sound alike but are different motions."
+        "Each component mean is one candidate action for the same target note. A component " +
+        "can represent an action mode, such as a top-down strike or a side swing; components " +
+        "are not joints. Three components are drawn here for legibility."
     },
     {
-      title: "Select an executable action",
+      title: "Decode an executable action",
       formula: null, // supplied by the active selection rule
       copy: null
     },
@@ -197,9 +205,9 @@
       title: "Execute",
       formula: "\u03c4* \u2192 robot",
       copy:
-        "The chosen segment goes straight to the arm. Perception, mode prediction, and " +
-        "selection have each happened once, so the loop runs at 18.6 Hz after a command is " +
-        "available."
+        "The decoded action goes straight to the arm: one six-dimensional joint target per " +
+        "strike in the reported experiments. Encoding, mixture prediction, and decoding have " +
+        "each happened once, so the policy loop runs at 18.6 Hz after a command is available."
     }
   ];
 
@@ -227,7 +235,7 @@
     var copyOut = root.querySelector("[data-step-copy]");
     var readoutOut = root.querySelector("[data-readout]");
 
-    var state = { step: 0, rule: "argmax", active: "m1" };
+    var state = { step: 0, rule: "expectation", active: "m1" };
     var timer = null;
     var scene = buildScene(stage);
 
@@ -303,13 +311,13 @@
 
       readoutOut.textContent =
         step === 0
-          ? "no modes predicted yet"
+          ? "no mixture predicted yet"
           : active.name +
             "   \u03c0 = " +
             active.weight.toFixed(2) +
             (active.id === winner
-              ? "   most likely component"
-              : "   alternative kept by the mixture");
+              ? "   highest-weight component"
+              : "   another component of the mixture");
 
       playButton.setAttribute("aria-pressed", timer ? "true" : "false");
       playButton.textContent = timer ? "Pause" : step >= STEPS.length - 1 ? "Replay" : "Play";
@@ -451,14 +459,14 @@
       class: "gmm-svg gmm-svg-space",
       role: "img",
       "aria-label":
-        "Robot-arm action space holding three Gaussian action modes, a candidate action, " +
-        "and the action selected for execution."
+        "Robot-arm action space holding three Gaussian mixture components, a candidate " +
+        "action, and the action decoded for execution."
     });
     var chart = el("svg", {
       viewBox: "0 0 270 340",
       class: "gmm-svg gmm-svg-chart",
       role: "img",
-      "aria-label": "Bar chart of the mixture weight of each action mode."
+      "aria-label": "Bar chart of the mixture weight of each component."
     });
 
     svg.appendChild(
@@ -472,7 +480,7 @@
       })
     );
     svg.appendChild(text("Robot-arm action space", SPACE.x + SPACE.w / 2, 22, "gmm-heading"));
-    chart.appendChild(text("Mode likelihood  \u03c0_k", 135, 22, "gmm-heading"));
+    chart.appendChild(text("Mixture weight  \u03c0_k", 135, 22, "gmm-heading"));
     chart.appendChild(
       el("line", { class: "gmm-axis", x1: 22, y1: BARS.base, x2: 248, y2: BARS.base })
     );
@@ -538,13 +546,13 @@
       chart.appendChild(node.bar.group);
     });
 
-    /* gap marker shown when the mixture expectation is used */
+    /* marker shown when the mixture expectation is used: it can lie between component means */
     var gap = el("g", { class: "gmm-gap" });
     var centroid = selectedPoint("expectation", null);
     gap.appendChild(el("circle", { class: "gmm-gap-ring", cx: centroid.x, cy: centroid.y, r: 30 }));
     var gapLabel = el("text", { class: "gmm-gap-label", x: centroid.x, y: centroid.y - 51 });
-    gapLabel.appendChild(el("tspan", { x: centroid.x }, "averaged action"));
-    gapLabel.appendChild(el("tspan", { x: centroid.x, dy: 15 }, "falls between modes"));
+    gapLabel.appendChild(el("tspan", { x: centroid.x }, "mixture expectation"));
+    gapLabel.appendChild(el("tspan", { x: centroid.x, dy: 15 }, "can fall between components"));
     gap.appendChild(gapLabel);
     svg.appendChild(gap);
 
@@ -561,8 +569,8 @@
     var legend = el("g", { class: "gmm-legend" });
     [
       ["gmm-star-candidate", "GSA-guided candidate"],
-      ["gmm-star-mode", "candidate action modes \u03bc_k"],
-      ["gmm-star-selected", "selected executable action \u03c4*"]
+      ["gmm-star-mode", "component means \u03bc_k"],
+      ["gmm-star-selected", "decoded executable action \u03c4*"]
     ].forEach(function (entry, index) {
       var ly = 352 + index * 20;
       legend.appendChild(star(18, ly - 4, 7, "gmm-star is-visible " + entry[0]));

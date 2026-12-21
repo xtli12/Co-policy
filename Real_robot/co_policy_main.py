@@ -1,14 +1,37 @@
+import argparse
 import time
 import numpy as np
 from handler_chat import ChatHandler
 from music_creation import VLMMusicCreator
 
 class CoPolicyFramework:
-    """Main Co-policy framework integrating VLM planning and GMP execution."""
+    """Main Co-policy framework integrating VLM planning and GMP execution.
+
+    Offline by default: the planner runs, strike commands are only logged, and
+    no robot is contacted. ``live_robot=True`` connects the two arm
+    controllers and opens the camera; a phrase is then dispatched only if every
+    planned note has a trained checkpoint and the camera returns a valid frame
+    before each strike (see ``VLMMusicCreator.perform_music``).
+
+    This entry point forwards the recognised text only. It does not record
+    seed notes and does not carry the seed of an earlier request into a later
+    one, so it does not reproduce the seed-based style change shown in the
+    demonstration video.
+    """
     
-    def __init__(self):
+    def __init__(self, live_robot: bool = False, camera_index: int = 0):
         self.chat_handler = ChatHandler()
-        self.music_creator = VLMMusicCreator()
+        self.live_robot = bool(live_robot)
+        self.camera = None
+        self.frame_provider = None
+        if self.live_robot:
+            # Open the camera first: without live frames the arms are never connected.
+            from handler_camera import CameraHandler
+            self.camera = CameraHandler(camera_index=camera_index)
+            self.frame_provider = self.camera.read_frame
+        self.music_creator = VLMMusicCreator(dry_run_robot=not self.live_robot)
+        if self.live_robot and self.music_creator.robot.dry_run:
+            print("Live robot requested, but the robot SDK is unavailable: staying in dry-run mode.")
         
         # Wake and end vocabulary (English and Chinese)
         self.wake_vocs = ['hello', 'music', 'create', '你好', '音乐', '创作']
@@ -59,9 +82,13 @@ class CoPolicyFramework:
                 print(f"Processing music command: {text}")
                 
                 # Use semantic anchors, constrained planning, and GMP execution
-                result = self.music_creator.process_music_creation(text)
+                result = self.music_creator.process_music_creation(text, frame_provider=self.frame_provider)
                 
                 # Generate speech response
+                if not result.startswith("Created and performed"):
+                    return f"I could not perform the music. {result}"
+                if self.music_creator.robot.dry_run:
+                    return f"Dry run only, no robot motion. {result}"
                 response = f"I've created and performed the music as requested. {result}"
                 return response
             else:
@@ -123,8 +150,16 @@ class CoPolicyFramework:
                 time.sleep(1)
 
 def main():
-    """Entry point for Co-policy framework"""
-    framework = CoPolicyFramework()
+    """Entry point for Co-policy framework (offline dry run unless --live-robot is given)."""
+    parser = argparse.ArgumentParser(description="Co-policy speech-driven music co-creation loop")
+    parser.add_argument(
+        "--live-robot",
+        action="store_true",
+        help="connect the two RM-65 controllers and the camera; without this flag strike commands are only logged",
+    )
+    parser.add_argument("--camera-index", type=int, default=0, help="OpenCV index of the egocentric camera")
+    args = parser.parse_args()
+    framework = CoPolicyFramework(live_robot=args.live_robot, camera_index=args.camera_index)
     framework.run()
 
 if __name__ == '__main__':

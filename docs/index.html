@@ -10,8 +10,8 @@
     />
     <!-- GitHub Pages serves these with max-age=600, so bump ?v= on every change
          or a returning reader keeps the previous stylesheet and script. -->
-    <link rel="stylesheet" href="styles.css?v=6" />
-    <script src="app.js?v=6" defer></script>
+    <link rel="stylesheet" href="styles.css?v=7" />
+    <script src="app.js?v=7" defer></script>
   </head>
   <body>
     <div class="page">
@@ -97,6 +97,12 @@
 
         <section class="pipeline-figure" aria-label="Co-policy architecture figure">
           <img src="../Pipeline.png" alt="Overview of the Co-policy pipeline" />
+          <p class="pipeline-caption">
+            Overview of Co-policy (Figure 1 of the paper; equation numbers refer to the paper). For
+            each planned note, the target note selects a bell-specific encoder and mixture head, and
+            the selected network processes the pre-strike RGB frame alone. The reported experiments
+            executed the mixture expectation of Eq. (10).
+          </p>
         </section>
 
         <section id="encoder" class="prose">
@@ -152,7 +158,7 @@
               <span class="chip-index" aria-hidden="true">4</span>
               <span class="chip-text">
                 <span class="chip-key">AWCA + PSNL</span>
-                <span class="chip-name">Channel alignment</span>
+                <span class="chip-name">Parallel branch</span>
               </span>
             </button>
             <button type="button" class="chip" role="radio" data-stage="gsa" aria-checked="false" tabindex="-1">
@@ -281,15 +287,11 @@
               viewBox="0 0 720 316"
               role="img"
               data-stage-svg
-              aria-label="Time-line comparison of the two robot responses to the same human motif"
+              aria-label="Comparison of the two robot responses to the same human motif"
             >
-              <!-- beat ruler -->
-              <text class="a-axis" x="104" y="16">BEAT</text>
+              <!-- layout columns. They are not beats: the motif has one note per column,
+                   the anchored response three, and the robot plays one note per beat. -->
               <g class="a-beats">
-                <text class="a-axis" x="174" y="16">1</text>
-                <text class="a-axis" x="314" y="16">2</text>
-                <text class="a-axis" x="454" y="16">3</text>
-                <text class="a-axis" x="594" y="16">4</text>
                 <line class="a-grid" x1="104" y1="24" x2="104" y2="214" />
                 <line class="a-grid" x1="244" y1="24" x2="244" y2="214" />
                 <line class="a-grid" x1="384" y1="24" x2="384" y2="214" />
@@ -333,13 +335,13 @@
                 </g>
               </g>
 
-              <!-- anchored: a different progression over the same beat grid. The
+              <!-- anchored: a different progression drawn in the same columns. The
                    link is drawn lane-to-lane, because the paper gives no note-level
                    correspondence between the motif and the response. -->
               <g data-track="anchored">
                 <line class="a-answer" x1="114" y1="118" x2="664" y2="118" />
                 <path class="a-answer-head" d="M382 120 l14 0 l-7 12 z" />
-                <text class="a-copy-note" x="114" y="110">12-note broken-chord JSON plan (132 BPM)</text>
+                <text class="a-copy-note" x="114" y="110">12-note broken-chord JSON plan (132 BPM, one note per beat; drawn in four groups of three)</text>
                 <g class="a-note is-anchored">
                   <rect x="114" y="152" width="120" height="42" />
                   <text x="174" y="179">C4 E4 G4</text>
@@ -566,8 +568,15 @@ User command: play something joyful with me</pre>
             A single target note can be reached through multiple feasible motions, such as a
             top-down strike, side swing, or gentle tap. Deterministic behavior cloning tends to
             average these alternatives, while diffusion-policy execution can preserve
-            multimodality at the cost of repeated denoising. GMP represents these alternatives
-            as latent action modes and predicts mixture parameters in one forward pass.
+            multimodality at the cost of repeated denoising. GMP predicts the parameters of a
+            mixture in one forward pass, and each mixture component can represent one such
+            alternative as a latent action mode.
+          </p>
+          <p>
+            In the experiments reported in the paper, each of the seven bells has its own
+            encoder and mixture head. The target note selects them, the selected network takes
+            a single pre-strike RGB frame as its only input, and the executed action is the
+            mixture expectation (one six-dimensional joint target per strike, K = 6 components).
           </p>
         </section>
 
@@ -577,8 +586,8 @@ User command: play something joyful with me</pre>
               GMP Inference: One Forward Pass, Several Action Modes
             </div>
             <p class="explorer-hint">
-              Step through a single inference pass, switch the selection rule, or pick a mode to
-              inspect it. Blobs and bars are clickable.
+              Step through a single inference pass, switch the decoding rule, or pick a component
+              to inspect it. Blobs and bars are clickable.
             </p>
           </div>
 
@@ -625,10 +634,12 @@ User command: play something joyful with me</pre>
             <div class="gmm-stage" data-gmm-stage>
               <noscript>
                 <p class="gmm-fallback">
-                  Each Gaussian component of GMP is one feasible action mode over the whole
-                  six-DoF action segment. At inference the mixture parameters are predicted in a
-                  single forward pass, then the most likely mode is selected without EM fitting
-                  or iterative refinement.
+                  Each Gaussian component of GMP can represent one feasible action mode over the
+                  whole six-DoF action segment. At inference the target note selects the weights
+                  of its bell, the mixture parameters are predicted from one RGB frame in a single
+                  forward pass, and the action is decoded without EM fitting or iterative
+                  refinement. The reported experiments executed the mixture expectation; the mean
+                  of the highest-weight component is the alternative rule.
                 </p>
               </noscript>
             </div>
@@ -638,38 +649,44 @@ User command: play something joyful with me</pre>
                 <div class="gmm-steps" role="group" aria-label="Inference step">
                   <button type="button" data-step="0" aria-current="step">1 Encode</button>
                   <button type="button" data-step="1" aria-current="false">2 Predict</button>
-                  <button type="button" data-step="2" aria-current="false">3 Modes</button>
-                  <button type="button" data-step="3" aria-current="false">4 Select</button>
+                  <button type="button" data-step="2" aria-current="false">3 Means</button>
+                  <button type="button" data-step="3" aria-current="false">4 Decode</button>
                   <button type="button" data-step="4" aria-current="false">5 Execute</button>
                 </div>
                 <button type="button" class="gmm-play" data-play aria-pressed="false">Play</button>
               </div>
 
               <div class="gmm-rule-row">
-                <h4>Selection rule</h4>
-                <div class="gmm-rule" role="radiogroup" aria-label="Selection rule">
-                  <button type="button" role="radio" data-rule="argmax" aria-checked="true" tabindex="0">
-                    most likely mode
-                  </button>
+                <h4>Decoding rule</h4>
+                <div class="gmm-rule" role="radiogroup" aria-label="Decoding rule">
                   <button
                     type="button"
                     role="radio"
                     data-rule="expectation"
-                    aria-checked="false"
-                    tabindex="-1"
+                    aria-checked="true"
+                    tabindex="0"
+                    title="Used in the reported experiments"
                   >
-                    mixture average
+                    mixture expectation
+                  </button>
+                  <button type="button" role="radio" data-rule="argmax" aria-checked="false" tabindex="-1">
+                    highest-weight component
                   </button>
                 </div>
+                <p class="gmm-rule-note">
+                  Mixture expectation: used in the reported experiments.
+                </p>
               </div>
 
-              <h4 data-step-title>1 / 5 &middot; Encode the observation</h4>
+              <h4 data-step-title>1 / 5 &middot; Select the bell, encode the frame</h4>
               <p data-step-copy>
-                Guided self-attention turns the RGB frame into one feature vector. The action
+                The target note first selects the weights of its bell: an encoder and a mixture
+                head trained only on that bell&rsquo;s demonstrations. The selected encoder turns
+                the pre-strike RGB frame, its only input, into one feature vector. The action
                 space is still empty: no motion has been proposed yet.
               </p>
               <div class="formula" data-formula>
-                { mixture weights, means, covariances } = f<sub>&theta;</sub>(vision, note plan)
+                n &larr; target note; h = GSA<sub>&theta;n</sub>(O); { weights, means, covariances } = f<sub>&theta;n</sub>(h)
               </div>
               <p class="gmm-readout" data-readout>Top-down strike&ensp;&pi; = 0.53</p>
             </aside>
@@ -677,8 +694,10 @@ User command: play something joyful with me</pre>
 
           <p class="explorer-note">
             Schematic, in the same sense as the diagram it reproduces: the component layout and
-            weights illustrate the mechanism and are not measured per-component values. The
-            reported quantitative results are the accuracy and action-frequency figures below.
+            weights illustrate the mechanism and are not measured per-component values. Three
+            components are drawn; the reported experiments used K = 6 components for each
+            bell-specific policy and executed the mixture expectation. The reported quantitative
+            results are the accuracy and action-frequency figures below.
           </p>
         </section>
 
