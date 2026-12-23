@@ -2,7 +2,7 @@
 
 Co-policy is a modular embodied AI framework for human-robot musical co-creation. The project pairs semantic intent grounding, constrained musical variation, and low-latency visuomotor execution so that a robot can transform an incomplete human musical seed into a complementary, physically executable response.
 
-This repository contains two parts:
+This repository contains three parts:
 
 - `Real_robot/`: real-robot music co-creation code for Qwen-VL prompting, semantic anchors, constrained planning, and GMP-based chime execution.
 - `maniskill2_learn/` and `configs/`: ManiSkill2-based imitation/RL infrastructure used as a secondary visuomotor generalization sanity check.
@@ -27,9 +27,9 @@ The chime-striking videos with sound are provided in the supplementary materials
 ## Paper-Aligned Architecture
 
 1. **Semantic intent grounding**: pre-inference semantic anchors expose style descriptors, technical annotations, and robot-playability tags to Qwen-VL.
-2. **Constrained musical variation**: generated notes are constrained by motif retention, novelty, harmony, and reachable chime notes.
-3. **Single-pass GMP execution**: the Gaussian-Mixture Visuomotor Policy predicts multimodal six-DoF actions from visual context and target notes in one forward pass.
-4. **Latent action modes**: mixture components represent alternative striking postures, approach directions, or contact timing patterns. They do not correspond to individual joints.
+2. **Constrained musical variation**: the response is designed around motif consistency, harmonic validity, novelty, and playability. The first three are left to the prompted model and are not checked by the program. Playability is enforced in code: each returned pitch is projected onto the nearest available bell (C4-B4), and the phrase length is limited (8-16 notes in the paper's experiment script; at most 16 notes in the released code).
+3. **Single-pass GMP execution**: for each planned note, the target note selects the weights trained for that bell. From the pre-strike camera frame alone, the Gaussian-Mixture Visuomotor Policy predicts a mixture over six-joint targets in one forward pass. The mixture expectation is executed by default, and the arm controller then performs a preset wrist strike and rebound.
+4. **Latent action modes**: each mixture component is a distribution over six-joint targets and can represent an alternative striking posture or approach direction. Components do not correspond to individual joints, and because the wrist strike is preset, they do not represent contact timing.
 
 The current code preserves backward compatibility with earlier 6D GSA checkpoints, but the paper-level policy is expressed as a conditional mixture-density GMP. Legacy GSA outputs are treated only as deterministic fallback actions when no trained GMP head is available.
 

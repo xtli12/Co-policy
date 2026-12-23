@@ -586,7 +586,11 @@ class SemanticAnchorDB:
 
 
 class ConstrainedMusicPlanner:
-    """Apply lightweight motif, novelty, and playability constraints."""
+    """Project planned notes onto the playable bells and keep at most 16 of them.
+
+    Motif consistency, harmonic validity, and novelty are left to the prompted
+    model; nothing here checks them.
+    """
 
     def __init__(self, available_notes: Optional[List[int]] = None):
         self.available_notes = available_notes or [60, 62, 64, 65, 67, 69, 71]

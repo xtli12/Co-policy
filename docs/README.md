@@ -42,10 +42,11 @@ static markup, so the page still reads with scripting disabled.
   and the robot's answer in the other: the replay track lands on the human blocks
   exactly (`verify_anchors.mjs` compares their on-screen geometry, so "identical" is
   measured, not asserted) while the anchored track carries a different, longer
-  progression. The bell row underneath shows the instrument state the camera
-  reported, and dims in replay mode because a playback robot never consults it. A
-  second chart plots the scores behind the claim, with bar widths checked against
-  the labels they carry.
+  progression. The bell row underneath shows the illustrative instrument state of
+  the paper's prompt figure (in the experiments, bell availability was annotated by
+  hand, not detected by a camera), and dims in replay mode because a playback robot
+  never consults it. A second chart plots the scores behind the claim, with bar
+  widths checked against the labels they carry.
 
   Both responses in `MODES` are the two printed in the paper's prompt figure for
   that one worked example, so the toggle is not extended to the other moods, and the
